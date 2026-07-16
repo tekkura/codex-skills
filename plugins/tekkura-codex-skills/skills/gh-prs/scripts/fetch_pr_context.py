@@ -108,6 +108,25 @@ def run_gh_text(endpoint: str, accept: str) -> str:
     return proc.stdout
 
 
+def run_gh_pr_view(owner: str, repo: str, number: int) -> dict[str, Any]:
+    proc = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "view",
+            str(number),
+            "--repo",
+            f"{owner}/{repo}",
+            "--json",
+            "baseRefName,body,headRefName,headRefOid,milestone,reviewDecision,statusCheckRollup,url",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(proc.stdout)
+
+
 def run_gh_graphql(query: str, fields: dict[str, str | None]) -> Any:
     args = ["gh", "api", "graphql", "-f", f"query={query}"]
     for key, value in fields.items():
@@ -364,6 +383,31 @@ def summarize_checks(pr: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def merge_pr_view_fields(pr: dict[str, Any], pr_view: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(pr)
+    if pr_view.get("body") is not None:
+        merged["body"] = pr_view.get("body")
+    if pr_view.get("milestone") is not None:
+        merged["milestone"] = pr_view.get("milestone")
+    merged["reviewDecision"] = pr_view.get("reviewDecision")
+    merged["statusCheckRollup"] = pr_view.get("statusCheckRollup") or []
+    if pr_view.get("url"):
+        merged["html_url"] = pr_view.get("url")
+
+    base = dict(merged.get("base") or {})
+    if pr_view.get("baseRefName"):
+        base["ref"] = pr_view.get("baseRefName")
+    merged["base"] = base
+
+    head = dict(merged.get("head") or {})
+    if pr_view.get("headRefName"):
+        head["ref"] = pr_view.get("headRefName")
+    if pr_view.get("headRefOid"):
+        head["sha"] = pr_view.get("headRefOid")
+    merged["head"] = head
+    return merged
+
+
 def review_state(review: dict[str, Any]) -> str:
     return str(review.get("state") or "").upper()
 
@@ -608,9 +652,11 @@ def fetch_review_threads_gh(owner: str, repo: str, number: int) -> list[dict[str
 
 def fetch_with_gh(owner: str, repo: str, number: int) -> dict[str, Any]:
     base = f"repos/{owner}/{repo}"
+    pr = run_gh_json(f"{base}/pulls/{number}")
+    pr_view = run_gh_pr_view(owner, repo, number)
     return {
         "transport": "gh",
-        "pr": run_gh_json(f"{base}/pulls/{number}"),
+        "pr": merge_pr_view_fields(pr, pr_view),
         "reviews": run_gh_json(f"{base}/pulls/{number}/reviews"),
         "review_comments": run_gh_json(f"{base}/pulls/{number}/comments"),
         "review_threads": fetch_review_threads_gh(owner, repo, number),

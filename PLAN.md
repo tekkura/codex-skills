@@ -103,7 +103,7 @@ No file edits, commits, pushes, comments, resolutions, or check reruns occur dur
 
 ## Iteration Process
 
-Maintain this `PLAN.md` as the source of truth for the goal. Record:
+Maintain this `PLAN.md` as the source of truth for the goal. Append these iteration records to `./log`:
 
 - Current phase.
 - Changes made.
@@ -114,7 +114,7 @@ Maintain this `PLAN.md` as the source of truth for the goal. Record:
 - Next intended adjustment.
 - Verification evidence.
 
-After each test, update `PLAN.md` before modifying the skill again.
+After each test, append the outcome to `./log` before modifying the skill again.
 
 ## Fresh-Session Tests
 
@@ -123,7 +123,7 @@ Every behavioral test must use a completely fresh `/new` Codex session:
 - Never fork, resume, or reuse a previous test session.
 - Supply only the natural user prompt and repository context.
 - Do not disclose expected findings.
-- Record the session ID and outcome in `PLAN.md`.
+- Record the session ID and outcome in `./log`.
 - Reuse the existing PR-scoped worktree when available.
 - Stop at the approval response without performing writes.
 
@@ -167,6 +167,6 @@ Once all conditions hold:
 - Prune stale worktree metadata.
 - Delete its local task branch only with explicit user approval.
 
-If any condition is not met, retain the worktree and record why in `PLAN.md`.
+If any condition is not met, retain the worktree and record why in `./log`.
 
 Mark the goal complete only after the pre-approval response meets all acceptance criteria. The PR worktree may remain intentionally until the PR itself becomes pristine.

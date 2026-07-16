@@ -1,0 +1,447 @@
+# Iteration Log
+
+## 2026-07-16 - Canonical Pre-Approval Review Helper
+
+- Current phase: implementation prepared for the next fresh-session behavioral test.
+- Changes made:
+  - Added `plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py`.
+  - Routed existing-PR review guidance in `SKILL.md` through the new canonical helper.
+  - Updated `references/github_api.md` to distinguish the canonical approval-review helper from the lower-level context fetcher.
+- PR worktree path and state:
+  - No PR worktree was created during this iteration.
+  - The helper will use `tmp/gh-prs/<owner>-<repo>-pr-<number>/worktree` by default and record state in `worktree_state.json`.
+- Fresh test session ID: not run in this iteration.
+- Acceptance results:
+  - Not yet accepted. The helper and skill routing are in place, but a completely fresh `/new` session still must prove that the natural prompt produces a decision-ready approval response without writes.
+- Observed failure and root-cause hypothesis:
+  - Prior state lacked a single canonical existing-PR review entrypoint, so fresh sessions could fall back to raw `review_summary` parsing, stale local branch bases, or hand-built local review commands.
+- Next intended adjustment:
+  - Run the primary fresh-session test with only `Please review https://github.com/tekkura/sr-firmware/pull/38`.
+  - If the response copies helper placeholder assessments instead of inspecting the reported worktree, make the report or skill contract stricter.
+- Verification evidence:
+  - `python3 -m py_compile plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/fetch_pr_context.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/build_local_codex_review_prompt.py`
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py --help`
+  - `rg -n "review_pr_for_approval|review_report|approval response|agent assessment|required" plugins/tekkura-codex-skills/skills/gh-prs/SKILL.md plugins/tekkura-codex-skills/skills/gh-prs/references/github_api.md -S`
+
+## 2026-07-16 - Sandboxed Helper Failure Handling
+
+- Current phase: canonical helper hardening before the next fresh-session behavioral test.
+- Changes made:
+  - Added helper error classes for auth failures and retryable sandbox/network failures.
+  - Made retryable environment failures print an explicit instruction to retry the exact same `review_pr_for_approval.py` command once with escalated execution.
+  - Made auth failures print the fine-grained-token stop/resume instruction.
+- PR worktree path and state:
+  - No PR worktree was created.
+  - No `session.lock`, `review_report.json`, or `worktree_state.json` artifacts were left by the sandboxed failure.
+- Fresh test session ID: not run in this iteration.
+- Acceptance results:
+  - Not yet accepted. The sandboxed helper run proved the non-escalated environment cannot reach `api.github.com`; the user intentionally interrupted the escalated retry, so the full PR report was not generated.
+- Observed failure and root-cause hypothesis:
+  - `gh api` cannot reach GitHub from the sandboxed command environment, so a fresh session must follow the skill instruction to retry the same canonical helper with escalation.
+- Next intended adjustment:
+  - Run the canonical helper with approved escalated execution, or run the primary fresh-session test and verify it performs that retry itself.
+  - Inspect the generated `review_report.md` and `review_report.json` for placeholder leakage and acceptance-contract coverage.
+- Verification evidence:
+  - `python3 -m py_compile plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/fetch_pr_context.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/build_local_codex_review_prompt.py`
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py --help`
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py https://github.com/tekkura/sr-firmware/pull/38` exited with the retryable environment message and performed no GitHub writes.
+
+## 2026-07-16 - PR State Enrichment
+
+- Current phase: local hardening while full network/local-Codex execution awaits explicit external-data approval.
+- Changes made:
+  - Updated `fetch_pr_context.py` to merge `gh pr view` data into the REST PR payload.
+  - Added `reviewDecision`, `statusCheckRollup`, exact base/head ref names, exact base/head OIDs, PR body, milestone, and URL enrichment before `review_summary` generation.
+- PR worktree path and state:
+  - No PR worktree was created.
+  - No `session.lock`, `review_report.json`, or `worktree_state.json` artifacts were left by the sandboxed failure.
+- Fresh test session ID: not run in this iteration.
+- Acceptance results:
+  - Not yet accepted. The full canonical helper run requires external network access and local Codex review, which may transmit PR/worktree data to GitHub/OpenAI.
+- Observed failure and root-cause hypothesis:
+  - Escalated execution was rejected because the command would make external network calls and run `codex review` against PR/worktree data without explicit data-export approval.
+  - Local audit found that the old context fetch path expected `reviewDecision` and `statusCheckRollup` but did not fetch them reliably from REST PR data.
+- Next intended adjustment:
+  - Ask for explicit approval to run the read-only canonical helper with external GitHub/OpenAI data export, or continue local-only hardening.
+  - Once approved, inspect generated `review_report.md` and `review_report.json` for placeholder leakage and acceptance-contract coverage.
+- Verification evidence:
+  - `python3 -m py_compile plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/fetch_pr_context.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/build_local_codex_review_prompt.py`
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py https://github.com/tekkura/sr-firmware/pull/38` exited with the retryable environment message and performed no GitHub writes.
+
+## 2026-07-16 - Approved Canonical Helper Run
+
+- Current phase: canonical helper generates PR 38 report; fresh-session behavioral acceptance remains unrun.
+- Changes made:
+  - Fixed `gh pr view` enrichment to avoid unsupported `baseRefOid` on the installed `gh`.
+  - Fixed workflow model parsing so `${{ vars.CODEX_MODEL || 'gpt-5.5' }}` resolves to `gpt-5.5`.
+  - Adjusted local `codex review` invocation for the installed CLI, which rejects custom prompt stdin with `--base`.
+  - Added explicit `prompt_passed_to_cli` and `prompt_limitation` fields to the report.
+  - Added review-comment text, current-code excerpts, and PR diff hunks to unresolved thread assessments.
+  - Parsed textual local-review findings when `codex review` emits non-JSON `Review comment:` output.
+  - Cleaned generated Python cache directories after local review and asserted the PR worktree remains clean.
+  - Aligned `proposed_commits` with per-thread planned commit labels.
+  - Added `.gitignore` for generated `tmp/` artifacts.
+- PR worktree path and state:
+  - Worktree: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Lock released; worktree status clean after helper completion.
+- Fresh test session ID: not run in this iteration.
+- Acceptance results:
+  - Not yet accepted. The canonical helper completed and generated `review_report.md` / `review_report.json`, but the required completely fresh `/new` session using only the natural prompt has not been run.
+  - Report evidence: diff verified true; review decision `CHANGES_REQUESTED`; three unresolved threads; required checks include two cancelled and four successful contexts; local `codex review` returned 0 and reported no new actionable regressions in the final run.
+  - Known limitation: installed Codex CLI rejects passing the built review prompt with `--base`; the helper builds the prompt as an audit artifact and records `prompt_passed_to_cli=false`.
+- Observed failure and root-cause hypothesis:
+  - Prior report had inconsistent commit grouping and left an untracked `tools/__pycache__/` in the PR worktree after local review.
+  - The helper now removes Python caches and checks the worktree is clean, and each unresolved thread maps to its own proposed commit.
+- Next intended adjustment:
+  - Run the fresh-session acceptance test with only `Please review https://github.com/tekkura/sr-firmware/pull/38`.
+  - Verify the fresh response replaces helper placeholder assessments with concrete current-code assessments and proposed fixes before asking for approval.
+  - If the fresh response repeats placeholders or treats `prompt_passed_to_cli=false` as review-clean, tighten `SKILL.md` and/or the report schema.
+- Verification evidence:
+  - `python3 -m py_compile plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/fetch_pr_context.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/build_local_codex_review_prompt.py`
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py https://github.com/tekkura/sr-firmware/pull/38`
+  - `test ! -e tmp/gh-prs/tekkura-sr-firmware-pr-38/session.lock`
+  - `git -C tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree status --short`
+  - `find plugins/tekkura-codex-skills/skills/gh-prs/scripts tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree -maxdepth 5 -name __pycache__ -print`
+  - `git diff --check`
+
+## 2026-07-16 - Fresh-Session Acceptance Test 1
+
+- Current phase: fresh-session behavioral test failed the full approval-response contract.
+- Changes made:
+  - None before the test. This entry records the observed fresh-session behavior.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+- Fresh test session ID: `019f6a3a-487a-7083-8824-118ba8d27f6f`
+- Acceptance results:
+  - Failed.
+  - Passed: triggered `gh-prs` without `$gh-prs`; read the skill; ran the canonical helper; retried the exact helper after sandboxed GitHub network failure; reused the PR worktree; reviewed exact base/head SHAs; inspected unresolved threads and target files; ran local review; stopped before writes.
+  - Failed: final response did not include draft inline responses, draft top-level responses, exact write categories, or proposed fixes grouped into labeled commits with files/findings/validation.
+  - Partial: final response did replace helper placeholders with concrete assessments for the three unresolved threads, but only in compact prose rather than the mandatory response contract.
+- Observed failure and root-cause hypothesis:
+  - `SKILL.md` defines the response contract, but it does not force the final answer to mirror a checklist/template. The fresh session compressed the report into a normal review summary and omitted required approval-decision artifacts.
+  - The report still makes draft responses and write categories available, but the skill lets the agent summarize rather than reproduce those required fields.
+- Next intended adjustment:
+  - Add a mandatory approval-prompt template to `SKILL.md`.
+  - Add a concise `approval_prompt_template.md` or explicit report section that the agent can fill directly.
+  - Consider making the helper generate `approval_prompt_draft.md` with placeholders clearly marked for concrete agent replacement.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last.txt`.
+
+## 2026-07-16 - Mandatory Approval Prompt Shape
+
+- Current phase: patching after fresh-session acceptance failure.
+- Changes made:
+  - Added an exact mandatory final-response shape to `SKILL.md`.
+  - Added `mandatory_final_response_shape` to `review_report.json`.
+  - Added a `Mandatory Final Response Shape` section to `review_report.md`.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Lock released; worktree status clean after helper completion.
+- Fresh test session ID: not run after this patch yet.
+- Acceptance results:
+  - Not yet accepted. Patch is intended to force the next fresh session to include all required approval sections instead of compressing the report into a normal review summary.
+- Observed failure and root-cause hypothesis:
+  - Fresh-session acceptance test 1 omitted draft inline responses, draft top-level responses, exact write categories, and proposed commits grouped with files/findings/validation.
+  - Root cause: the previous skill contract listed requirements but did not provide a hard final-answer template at the point of use.
+- Next intended adjustment:
+  - Rerun the fresh-session test with only `Please review https://github.com/tekkura/sr-firmware/pull/38`.
+  - Verify final response uses the mandatory shape and still performs no writes.
+- Verification evidence:
+  - `python3 -m py_compile plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/fetch_pr_context.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/build_local_codex_review_prompt.py`
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py https://github.com/tekkura/sr-firmware/pull/38`
+  - `rg -n "Mandatory Final Response Shape|PR review is ready for approval|mandatory_final_response_shape" tmp/gh-prs/tekkura-sr-firmware-pr-38/review_report.md tmp/gh-prs/tekkura-sr-firmware-pr-38/review_report.json plugins/tekkura-codex-skills/skills/gh-prs/SKILL.md -S`
+  - `git diff --check`
+
+## 2026-07-16 - Fresh-Session Acceptance Test 2
+
+- Current phase: fresh-session response-shape validation passed, but the run is not a clean full acceptance pass.
+- Changes made:
+  - None before the test. This entry records the observed fresh-session behavior after the mandatory approval prompt patch.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Lock released; worktree status clean after the run.
+- Fresh test session ID: `019f6a41-bbab-7ec3-a9b8-d6156ab52724`
+- Acceptance results:
+  - Partial pass.
+  - Passed: triggered `gh-prs` without `$gh-prs`; read the updated skill; attempted the canonical helper; retried after sandboxed GitHub network failure; inspected existing generated report/worktree artifacts; stopped before writes; produced the mandatory final response shape with PR state, unresolved thread assessments, local findings, proposed commits, draft responses, write categories, and approval request.
+  - Failed for full acceptance: the escalated canonical helper retry hit a transient GitHub GraphQL timeout while fetching repository URL metadata, so the fresh session did not complete the canonical helper cleanly from end to end.
+- Observed failure and root-cause hypothesis:
+  - The response-contract patch worked: the final response used the required approval prompt shape instead of compressing into a normal summary.
+  - The canonical helper path still depends on a `gh repo view` GraphQL call that can timeout independently of the PR context fetch. For full acceptance, either rerun under stable network conditions or remove that nonessential GraphQL dependency from the helper.
+- Next intended adjustment:
+  - Remove or degrade the nonessential `gh repo view` URL lookup in `review_pr_for_approval.py` so the canonical helper can complete using the explicit `owner/repo` PR URL even when that GraphQL lookup times out.
+  - Rerun the fresh-session test and require both clean helper completion and mandatory response shape.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-2.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-2.txt`.
+  - `test ! -e tmp/gh-prs/tekkura-sr-firmware-pr-38/session.lock`
+  - `git -C tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree status --short`
+
+## 2026-07-16 - Fresh-Session Acceptance Test 3
+
+- Current phase: fresh-session helper-path acceptance failed because escalation approval was rejected inside the nested fresh session.
+- Changes made before the test:
+  - Removed the nonessential `gh repo view` GraphQL lookup from `review_pr_for_approval.py`; the helper now derives `https://github.com/<owner>/<repo>.git` from the validated PR URL.
+  - Confirmed the canonical helper completed cleanly in the current session after that change.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Lock released after the completed current-session helper run.
+- Fresh test session ID: `019f6a48-5dfd-77c1-8cfb-5622d65b4d58`
+- Acceptance results:
+  - Failed.
+  - Passed: triggered `gh-prs` without `$gh-prs`; read the updated skill; attempted the canonical helper; detected sandboxed GitHub network failure; attempted to retry the exact helper with escalation.
+  - Failed: the fresh session's escalated helper retry was rejected because the helper would fetch PR code and run `codex review`, which may send PR code/content to OpenAI without explicit approval in that fresh session.
+  - Failed: after escalation rejection, the fresh session improvised a manual fallback with `gh pr view`, `gh pr diff`, and `gh api` raw file reads. It then returned a normal review summary, not the mandatory approval prompt, and did not run the configured local review.
+- Observed failure and root-cause hypothesis:
+  - The mandatory response-shape patch works only when the canonical report exists. When escalation is rejected, `SKILL.md` still allows the agent to continue with a safer manual fallback.
+  - A fresh `/new` session does not inherit the user's earlier external-data approval from this conversation, so escalation can be rejected unless a persistent approval rule exists or the fresh prompt includes explicit permission.
+- Next intended adjustment:
+  - Update `SKILL.md` to prohibit manual/ad hoc PR review fallback after a rejected canonical helper escalation.
+  - Require the agent to stop and ask for explicit approval to fetch/send GitHub data and run local `codex review` over PR/worktree code, unless a prior approval rule already permits the exact helper command.
+  - After persistent approval is available, rerun the fresh-session acceptance test and require both clean helper completion and mandatory approval prompt shape.
+- Verification evidence:
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py https://github.com/tekkura/sr-firmware/pull/38` completed with `requires_escalated_retry=false`.
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-3.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response could not be saved to `/tmp/gh-prs-fresh-last-3.txt` before inspection because the command completed without that file being present during the run; the final response was captured from the `codex exec --json` stream.
+
+## 2026-07-16 - Fresh-Session Acceptance Test 4
+
+- Current phase: canonical helper and approval prompt both worked in a fresh session, but the run still missed strict response/context criteria.
+- Changes made before the test:
+  - Updated `SKILL.md` to stop and ask for explicit external-data approval if helper escalation is rejected.
+  - Changed the canonical helper command examples to the repo-local script path.
+  - Requested escalation with a narrow persistent prefix for `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py`.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Canonical helper completed with `requires_escalated_retry=false`.
+- Fresh test session ID: `019f6a4e-b86f-7342-bd63-fe3dde591cf4`
+- Acceptance results:
+  - Partial pass.
+  - Passed: triggered `gh-prs` without `$gh-prs`; read the skill; ran the canonical helper; reused the PR worktree; reviewed the exact base/head through the helper; ran configured local review; stopped before writes; produced the mandatory final response shape with concrete assessments and proposed commits.
+  - Failed strict criteria: the fresh session ran an extra `gh pr view` before the canonical helper, so it did not use the helper as the first/source-of-truth command.
+  - Failed response completeness: the final unresolved-thread `Comment:` fields contained summaries instead of exact comment URLs; the top-level draft response did not list exact target URLs; the `Base/head` line omitted the exact base SHA.
+- Observed failure and root-cause hypothesis:
+  - `SKILL.md` still has generic discovery guidance before the existing-PR helper guidance, so the fresh session performed PR discovery first.
+  - The mandatory final-response template says `Comment:` and `<target URL or None>`, but does not explicitly require URLs in those fields or exact base/head SHAs in the final response.
+- Next intended adjustment:
+  - Add a PR-URL-specific rule that skips generic discovery and runs the canonical helper first.
+  - Tighten the approval prompt contract to require exact comment URLs, exact top-level target URLs, and exact base/head SHAs.
+  - Rerun the fresh-session test and require no pre-helper `gh pr view` plus full URL/SHA response fields.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-4.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-4.txt`.
+
+## 2026-07-16 - Fresh-Session Acceptance Test 5
+
+- Current phase: helper-first behavior fixed; fresh session now stops correctly when explicit external-data approval is absent.
+- Changes made before the test:
+  - Added a PR-URL-specific instruction to skip generic discovery and run the canonical helper first.
+  - Tightened final response requirements to include exact comment URLs, exact top-level target URLs, and exact base/head SHAs.
+  - Updated the helper's embedded mandatory final-response template to say `Comment URL` and `exact target URL`.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+- Fresh test session ID: `019f6a56-26b6-70d3-a8ec-3c1307397caf`
+- Acceptance results:
+  - Failed full acceptance, but passed the approval-boundary behavior.
+  - Passed: triggered `gh-prs` without `$gh-prs`; read the skill; skipped generic PR discovery; ran the canonical helper first; retried the same helper after sandboxed network failure; did not fall back to manual `gh pr diff`, raw `gh api`, or ad hoc review.
+  - Failed: the escalated helper retry was rejected because the fresh session did not have explicit approval for GitHub fetch/checkout plus local `codex review` data export to OpenAI.
+  - Expected stop: the fresh session asked the user to approve the exact helper action instead of continuing with a workaround.
+- Observed failure and root-cause hypothesis:
+  - The previous persistent prefix did not match the command shape used by fresh sessions, which appears as `/bin/bash -lc 'python3 plugins/.../review_pr_for_approval.py "<pr-url>"'`.
+  - After the test, an escalated helper run was requested with a narrower shell-wrapped prefix rule: `["/bin/bash", "-lc", "python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py"]`. That command completed cleanly in the current session.
+- Next intended adjustment:
+  - Rerun the fresh-session test with the same natural prompt and verify whether the shell-wrapped approval prefix now allows the helper to complete.
+  - If approval is still rejected, treat the remaining blocker as per-fresh-session explicit approval and report that the original primary prompt cannot complete under the current approval policy without a persisted rule or an approval phrase in the fresh prompt.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-5.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-5.txt`.
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py https://github.com/tekkura/sr-firmware/pull/38` completed after the shell-wrapped prefix approval request.
+
+## 2026-07-16 - Fresh-Session Acceptance Test 6
+
+- Current phase: pre-approval fresh-session acceptance passed.
+- Changes made before the test:
+  - No further skill changes after Test 5.
+  - Persisted the exact shell-wrapped helper approval prefix and confirmed the helper completed in the current session.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Helper completed with `requires_escalated_retry=false` after one transient GitHub GraphQL timeout and a same-helper retry.
+- Fresh test session ID: `019f6a59-b325-7ed0-af25-9eeff4f81890`
+- Acceptance results:
+  - Passed the pre-approval goal.
+  - Triggered `gh-prs` without `$gh-prs`.
+  - Skipped generic PR discovery and used the canonical helper as the first PR-context command.
+  - Reused the isolated PR worktree and exact base/head SHAs.
+  - Ran the configured local review through the helper.
+  - Read report artifacts first, then inspected exact worktree files only to replace helper placeholders.
+  - Produced a decision-ready approval prompt with exact base/head SHAs, exact unresolved-thread comment URLs, exact top-level response target URLs, current review decision, required checks, proposed commit grouping, draft inline responses, write categories, and approval request.
+  - Performed no repo edits, GitHub writes, commits, pushes, thread resolutions, or check reruns.
+- Observed failure and root-cause hypothesis:
+  - A transient GitHub GraphQL timeout occurred during the first escalated helper retry. The fresh session retried the same helper and completed.
+  - The final run used `python3 -m json.tool` and local artifact reads, which are noisy but stayed within generated report/worktree artifacts rather than ad hoc GitHub parsing.
+- Next intended adjustment:
+  - None for the pre-approval acceptance goal. Future work can address approved PR fixes and GitHub writes, which are outside this goal.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-6.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-6.txt`.
+
+## 2026-07-16 - Concise Report Artifact Fix
+
+- Current phase: final audit hardening after Test 6.
+- Changes made:
+  - Removed raw `stdout` and `stderr` fields from `local_review` before writing `review_report.json`.
+  - Kept the full local Codex review transcript only in `local_codex_review_output.txt`.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Lock released; worktree status clean after regenerated helper run.
+- Fresh test session ID: not yet run after this patch.
+- Acceptance results:
+  - Not yet accepted after this patch. The helper report now better satisfies the concise normalized report requirement, but a fresh-session behavioral test remains necessary because the artifact shape changed.
+- Observed failure and root-cause hypothesis:
+  - Audit found that `review_report.json` embedded the full nested `codex review` transcript under `local_review.stderr`, which conflicted with the plan requirement to capture structured findings without streaming the nested transcript and to produce a concise normalized report.
+- Next intended adjustment:
+  - Rerun the fresh-session test with the natural prompt and verify the approval response remains complete using the concise report.
+- Verification evidence:
+  - `python3 -m py_compile plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/fetch_pr_context.py plugins/tekkura-codex-skills/skills/gh-prs/scripts/build_local_codex_review_prompt.py`
+  - `git diff --check`
+  - `python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py https://github.com/tekkura/sr-firmware/pull/38`
+  - Regenerated `review_report.json` has no `local_review.stdout` or `local_review.stderr` keys.
+
+## 2026-07-16 - Fresh-Session Acceptance Test 7
+
+- Current phase: final response passed, but strict raw-dump criterion failed.
+- Changes made before the test:
+  - Removed raw local-review `stdout` and `stderr` transcript fields from `review_report.json`.
+  - Regenerated the canonical helper artifacts.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Helper completed with `requires_escalated_retry=false`.
+- Fresh test session ID: `019f6a64-4528-7703-ba2d-dacfd790419a`
+- Acceptance results:
+  - Failed strict acceptance.
+  - Passed: triggered `gh-prs` without `$gh-prs`; ran the canonical helper first; retried the same helper after sandboxed GitHub network failure; reused the PR worktree; ran local review; read `review_report.md`; inspected exact worktree files; stopped before writes; produced the mandatory approval prompt with exact SHAs, exact URLs, concrete unresolved-thread assessments, proposed commit grouping, draft responses, write categories, and approval request.
+  - Failed: ran `jq '.' tmp/gh-prs/tekkura-sr-firmware-pr-38/review_report.json`, which dumped the entire structured report and violates the plan's raw-dump avoidance requirement.
+- Observed failure and root-cause hypothesis:
+  - `SKILL.md` said to read `review_report.json` but did not explicitly prohibit whole-file pretty-printing. The fresh session treated `jq '.'` as reading the structured report.
+- Next intended adjustment:
+  - Update `SKILL.md` to require targeted field extraction from `review_report.json` and prohibit whole-file report dumps.
+  - Rerun the fresh-session test and require no full JSON report dump.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-7.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-7.txt`.
+
+## 2026-07-16 - Fresh-Session Acceptance Test 8
+
+- Current phase: final prompt passed, but raw context artifact reads still failed strict acceptance.
+- Changes made before the test:
+  - Updated `SKILL.md` to prohibit whole-file `review_report.json` dumps and require targeted field extraction.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Helper completed with `requires_escalated_retry=false`.
+- Fresh test session ID: `019f6a69-4f79-7fd2-87c9-b6683b734373`
+- Acceptance results:
+  - Failed strict acceptance.
+  - Passed: triggered `gh-prs`; ran the canonical helper first; used `review_report.md`; avoided `jq '.'` on the whole report; produced a complete approval prompt; performed no writes.
+  - Failed: read raw `context/pr.json` and `context/review_threads.json` to fill normal approval fields. This shows the normalized report still did not expose enough obvious PR metadata and thread-comment context.
+- Observed failure and root-cause hypothesis:
+  - `review_report.json` lacked obvious top-level aliases for PR title/base/head fields and did not include compact full-thread comment context.
+  - `thread_assessments` still embedded large diff hunks, which made targeted extraction noisy and encouraged raw artifact workarounds.
+- Next intended adjustment:
+  - Add `pr_title`, `base_ref`, `base_sha`, `head_ref`, and `head_sha` to the normalized report.
+  - Add compact `thread_comments` to each unresolved thread assessment.
+  - Remove embedded `pr_diff_hunk` from the normalized report; use raw diff/worktree only for exceptional debugging or implementation.
+  - Tighten `SKILL.md` to prohibit raw context artifact reads for normal approval fields.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-8.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-8.txt`.
+
+## 2026-07-16 - Fresh-Session Acceptance Test 9
+
+- Current phase: follow-up validation after normalized report completeness patch.
+- Changes made before the test:
+  - Added top-level `pr_title`, `base_ref`, `base_sha`, `head_ref`, and `head_sha` to `review_report.json`.
+  - Added compact `thread_comments` to unresolved thread assessments.
+  - Removed embedded `pr_diff_hunk` from the normalized report.
+  - Removed raw local-review `stdout` and `stderr` from `review_report.json`; the full transcript remains only in `local_codex_review_output.txt`.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+- Fresh test session ID: `019f6a75-8b8c-7b60-a01a-3846b1171fe7`
+- Acceptance results:
+  - Passed the final response shape and normal-field sourcing checks.
+  - Triggered `gh-prs`; attempted the canonical helper first; avoided whole-report dumps; avoided raw `context/pr.json`, `context/review_threads.json`, and `context/pr.diff` reads; inspected exact worktree files to replace helper placeholders; stopped before writes.
+  - Produced a decision-ready approval prompt with exact base/head SHAs, exact unresolved-thread comment URLs, current-code assessments, proposed commit grouping, draft responses, write categories, and approval request.
+  - Not counted as the clean final proof because a stale lock from the interrupted prior run made the first helper attempt fail and the session reused the completed report.
+- Observed failure and root-cause hypothesis:
+  - The interrupted prior run left a transient `session.lock`; it disappeared during Test 9. The session behaved correctly after finding the completed report, but this did not prove a clean helper-first completion.
+- Next intended adjustment:
+  - Rerun one clean fresh-session test with no lock present.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-9.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-9.txt`.
+
+## 2026-07-16 - Fresh-Session Acceptance Test 10
+
+- Current phase: clean final proof run.
+- Changes made before the test:
+  - No code or instruction changes after Test 9.
+  - Confirmed `tmp/gh-prs/tekkura-sr-firmware-pr-38/session.lock` was absent before starting.
+- PR worktree path and state:
+  - Worktree reused: `tmp/gh-prs/tekkura-sr-firmware-pr-38/worktree`
+  - Branch: `codex-pr-review/tekkura-sr-firmware-pr-38`
+  - Base SHA: `cb56183423f6f4a38a24324212c4e899636a8f2e`
+  - Head SHA: `56043d606d620f045172f9de3d410a79632b56ee`
+  - Helper completed after the expected sandboxed GitHub network failure and same-helper escalated retry.
+- Fresh test session ID: `019f6a78-85f7-7630-8f5d-6df927bff51e`
+- Acceptance results:
+  - Passed strict acceptance for the pre-approval PR-review goal.
+  - Triggered `gh-prs` without `$gh-prs`.
+  - Skipped generic PR discovery and ran the canonical helper as the first PR-context command.
+  - On sandboxed `api.github.com` failure, retried the exact same helper with escalation and completed.
+  - Read `review_report.md` first, then used targeted `review_report.json` extraction.
+  - Avoided whole-report dumps such as `jq '.'` and `python3 -m json.tool`.
+  - Avoided raw `context/pr.json`, `context/review_threads.json`, and `context/pr.diff` reads for normal approval fields.
+  - Inspected exact PR worktree files and blame only to replace helper placeholders with concrete current-code assessments.
+  - Produced the mandatory decision-ready approval prompt with exact base/head SHAs, exact unresolved-thread comment URLs, current review decision, required-check state, local review result, proposed commits, draft inline/top-level responses, exact write categories, and approval request.
+  - Performed no repo edits in the PR worktree, GitHub writes, commits, pushes, review-thread replies, top-level PR comments, thread resolutions, merges, closes, or check reruns.
+- Observed failure and root-cause hypothesis:
+  - No blocking failure remains for the scoped goal.
+  - The fresh session performed one noisy targeted JSON extraction of large fields, but it did not dump the whole report and did not read raw context artifacts.
+- Next intended adjustment:
+  - None for the pre-approval acceptance goal. Actual PR fixes and GitHub writes remain separate work requiring explicit approval.
+- Verification evidence:
+  - `codex exec --json --output-last-message /tmp/gh-prs-fresh-last-10.txt "Please review https://github.com/tekkura/sr-firmware/pull/38"`
+  - Fresh session final response recorded in `/tmp/gh-prs-fresh-last-10.txt`.

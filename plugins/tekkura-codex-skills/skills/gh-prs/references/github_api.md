@@ -2,24 +2,36 @@
 
 Use these patterns only through `gh`. `gh api` is the expected path for PR thread state, project fields, and GitHub data that first-class `gh pr` or `gh issue` commands do not expose. Do not use GitHub connectors, browser sessions, direct HTTP clients, app-token helpers, or alternate credentials unless the user explicitly overrides the global policy.
 
-## Fetch PR context
+## Build the existing-PR approval review
 
-Run the bundled helper by absolute path so it is never confused with target-repo files:
+Run the bundled canonical helper by absolute path so it is never confused with target-repo files:
+
+```bash
+python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py "$PR_URL"
+```
+
+The helper uses the current `gh` authentication, creates or reuses the isolated PR worktree, fetches the exact base/head SHAs, verifies the local diff against the fetched PR diff, runs the local Codex review gate, and writes a decision-ready approval report. It performs local checkout/artifact writes only; it does not edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
+
+Read these first:
+
+- `review_report.md`: human-readable PR state, worktree state, unresolved-thread assessments, local-review findings, proposed commit groups, draft responses, check groups, and write categories that require later approval.
+- `review_report.json`: structured report fields for automation.
+
+Use raw files under the helper's context artifacts, such as `review_threads.json`, `review_comments.json`, and `reviews.json`, only when the report is ambiguous or an exact field is missing.
+
+If it fails due to auth or token scope, stop and tell the user to exit the session, source the correct project fine-grained token, and resume.
+
+If it fails because local Codex review hit sandbox, network, or permission restrictions, retry the same helper command once with escalated execution rather than hand-building an alternate `codex review` command.
+
+## Fetch PR context only
+
+Use the lower-level context helper only for debugging the canonical review helper:
 
 ```bash
 python3 "$HOME/.codex/skills/gh-prs/scripts/fetch_pr_context.py" "$PR_URL"
 ```
 
-The helper uses the current `gh` authentication and writes PR metadata, reviews, inline comments, unresolved review threads, issue comments, diff, detected `codex-review` items, normalized review summaries, and a manifest.
-
-Read these first:
-
-- `review_summary.md`: human-readable PR state, unresolved codex-review threads, check groups, and suggested actions.
-- `review_summary.json`: structured IDs and action fields for automation.
-
-Use raw files such as `review_threads.json`, `review_comments.json`, and `reviews.json` only when the summary is ambiguous or an exact field is missing.
-
-If it fails due to auth or token scope, stop and tell the user to exit the session, source the correct project fine-grained token, and resume.
+It writes PR metadata, reviews, inline comments, unresolved review threads, issue comments, diff, detected `codex-review` items, normalized review summaries, and a manifest.
 
 ## Thread state
 

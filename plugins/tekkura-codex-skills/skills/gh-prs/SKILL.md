@@ -28,13 +28,17 @@ Before creating or modifying a PR, determine:
 
 Do not assume the default branch is correct when the user names a target branch or issue.
 
-When given a PR URL or asked to process review feedback, fetch complete PR context before forming conclusions:
+When given a PR URL or asked to process review feedback, skip the generic discovery commands above and build the approval review report first. Do not run `gh pr view`, `gh pr diff`, `gh api`, `git fetch`, source reads, or any other PR inspection command before this helper unless the helper itself tells you to debug a specific artifact:
 
 ```bash
-python3 "$HOME/.codex/skills/gh-prs/scripts/fetch_pr_context.py" "<pr-url>"
+python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py "<pr-url>"
 ```
 
-Read `review_summary.md` and `review_summary.json` first. They contain the normalized PR metadata, checks, unresolved review threads, review-summary comments, detected `codex-review` items, and suggested next actions. Use the raw artifacts only when the summary is ambiguous or a fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
+Read `review_report.md` first, then use `review_report.json` only for targeted field extraction. Do not pretty-print or dump the entire JSON report with commands such as `jq '.'` or `python3 -m json.tool`; extract only the fields needed for the approval prompt. The report files contain normalized PR metadata, PR worktree state, diff verification, unresolved-thread assessments, local Codex review output, proposed commit grouping, draft responses, check state, and exact write categories that require later approval. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the normalized report. Use raw artifacts only when the report is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
+
+If the helper reports a sandbox, network, or permission failure while running local Codex review, retry the same helper command once with escalated execution. If that escalation is rejected because fetching GitHub data or running `codex review` would export PR/worktree code or metadata to GitHub/OpenAI without explicit approval, stop and ask the user to approve those exact actions. Do not continue with a manual or ad hoc fallback such as `gh pr diff`, raw `gh api` file reads, repeated `jq` parsing, browser/API alternatives, a separate `codex review` command, or a stale-base review.
+
+Before asking for approval, replace any report field that says agent assessment is required by inspecting the exact reported PR worktree. The approval prompt must contain concrete current-code assessments and proposed fixes or rationales, not helper placeholders.
 
 ## Default Meaning Of Review
 
@@ -42,9 +46,9 @@ When the user says `review <PR URL>`, `review PR #N`, `review the PR again`, `th
 
 Default workflow:
 
-1. Read PR contents and fetched GitHub context.
-2. Summarize the stance on all remaining unresolved review issues and propose fixes when applicable.
-3. Run the local Codex review gate to find any additional issues according to the same rules as the shared `codex-review` workflow.
+1. Run `scripts/review_pr_for_approval.py` for the PR URL.
+2. Read `review_report.md` and `review_report.json`.
+3. Produce the approval response from the report contract below.
 4. Stop before edits and GitHub writes; ask for approval or discuss which proposed fixes to make.
 5. After approval, make the approved changes.
 6. Commit once per meaningful change.
@@ -52,9 +56,66 @@ Default workflow:
 8. For every unresolved inline review thread fixed, reply in-thread with `#codex-reply` and `Fixed in <commit>`, wait for the `codex-reply` verdict, and resolve threads that return `AGREE`.
 9. Report remaining unresolved threads, review decision, and required check state.
 
-If steps 1-3 find no unresolved review issues and no local-review issues, stop and say the PR looks good to merge, subject to required checks and repository policy.
+If the report finds no unresolved valid review issues and no local-review issues, stop and say the PR looks good to merge, subject to required checks and repository policy.
 
 Do not require the user to explicitly mention `#codex-reply`, unresolved threads, local review, or check state for this behavior. Those are default responsibilities of PR review.
+
+## Existing PR Approval Response Contract
+
+For a fresh existing-PR review, the user-facing response must be decision-ready and must contain:
+
+1. Assessments of all unresolved threads, including classification, exact comment URL, file/line, current-code assessment, proposed fix or rationale, planned commit assignment, and draft in-thread response.
+2. Newly discovered local-review findings from the local Codex review gate.
+3. Proposed fixes grouped into meaningful commits.
+4. Files, findings, and validation associated with each proposed commit.
+5. Draft inline and top-level responses, using placeholder future commits such as `<Change 1 commit>` and listing exact target URLs for every top-level response.
+6. Exact base/head SHAs, current review decision, and required-check state.
+7. Exact write categories that would follow approval, such as repo edits, commits, pushes, review-thread replies, top-level PR comments, thread resolutions, or check reruns.
+8. A direct request for the user to approve all items, approve selected items, or revise the proposal.
+
+No file edits, commits, pushes, comments, thread resolutions, PR metadata writes, merges, closes, or check reruns may occur before that approval. If no valid unresolved or new issues exist, report that the PR looks mergeable, subject to remaining checks and review state.
+
+Use this exact final-response shape for the approval prompt. Do not compress it into a normal review summary. Do not omit a section; write `None` when a section has no items.
+
+```text
+PR review is ready for approval. No writes have been performed.
+
+PR state:
+- Repository:
+- PR:
+- Base/head:
+- Review decision:
+- Required checks:
+
+Unresolved thread assessments:
+1. <file:line> - <classification>
+   - Comment URL:
+   - Current-code assessment:
+   - Proposed fix or rationale:
+   - Planned commit:
+   - Draft inline response:
+
+New local-review findings:
+1. <finding or None>
+
+Proposed commits:
+1. <Change N>
+   - Files:
+   - Findings:
+   - Validation:
+
+Draft top-level responses:
+1. <exact target URL or None>
+   - Draft response:
+
+Write categories after approval:
+- <exact category>
+
+Approval request:
+Approve all items, approve selected items, or revise the proposal.
+```
+
+The final response must replace every helper placeholder such as `Agent must inspect...`, `Planned response:`, or `<Change commit>` with concrete text, except future commit hashes must remain placeholders such as `<Change 1 commit>`. The `Base/head`, unresolved-thread `Comment URL`, and draft top-level response target fields must contain exact SHAs and URLs from the report, not summaries or labels.
 
 ## Defaults And Confirmation
 
@@ -95,8 +156,10 @@ python3 "$HOME/.codex/skills/gh-prs/scripts/build_local_codex_review_prompt.py" 
 5. Run local review:
 
 ```bash
-codex -m <model> review --base <base> - < /tmp/codex-pr-review-prompt.md
+codex -m <model> review --base <base>
 ```
+
+The prompt file is still built and kept as an audit artifact. If the installed Codex CLI supports passing a custom review prompt together with `--base`, the canonical helper may pass it; current Codex CLI versions reject that combination, so the helper records `prompt_passed_to_cli=false` and the prompt limitation in `review_report.json`.
 
 6. Treat strict JSON `comments` from the review output as blocking findings. If output is not strict JSON, read it as review feedback and do not treat the PR as review-clean without user confirmation.
 7. If findings exist, fix them before PR creation when implementation approval covers fixes. Otherwise report findings and stop before GitHub writes.
@@ -112,18 +175,17 @@ Default to the full existing-PR review workflow when the user asks to review a P
 
 Workflow:
 
-1. Fetch complete PR context with `scripts/fetch_pr_context.py`.
-   - Read `review_summary.md` first for orientation.
-   - Read `review_summary.json` for structured unresolved-thread IDs, comment IDs, verdicts, check groups, and suggested actions.
-   - Avoid repeated ad hoc `jq` parsing of raw artifacts unless the summary lacks a needed detail.
+1. Build complete PR review context with `scripts/review_pr_for_approval.py`.
+   - Read `review_report.md` first for orientation.
+   - Read `review_report.json` for structured unresolved-thread assessments, local-review findings, proposed commits, response drafts, check groups, and write categories.
+   - Avoid repeated ad hoc `jq` parsing of raw artifacts unless the report lacks a needed detail.
 2. Read target-repo review policy before deciding how to act:
    - Prefer `docs/codex-review-policy.md` when present.
    - Fall back to `AGENTS.md` only if the policy file is absent.
    - Use the PR milestone description as the only milestone-scoped review context.
    - Do not read local milestone, migration, or implementation-plan docs as PR requirements.
-3. Identify actionable `codex-review` items from `review_summary.json` fields: `unresolved_codex_threads`, `review_summary_items`, and `suggested_actions`.
-4. Run the local Codex review gate unless the user explicitly asked only to process existing GitHub comments.
-5. Summarize all findings and proposed fixes, then wait for user approval before editing or writing to GitHub.
+3. Identify actionable items from `review_report.json` fields: `thread_assessments`, `new_local_review_findings`, `proposed_commits`, `draft_top_level_responses`, and `write_categories_after_approval`.
+4. Summarize all findings and proposed fixes according to the approval response contract, then wait for user approval before editing or writing to GitHub.
 6. After approval, determine whether each item needs a repo diff or GitHub-side change.
 7. Apply the response path below, then re-fetch context and inspect `reviewDecision`, unresolved threads, required checks, and head SHA.
 
