@@ -1,0 +1,178 @@
+# GitHub access through `gh api`
+
+Use these patterns only through `gh`. `gh api` is the expected path for PR thread state, project fields, and GitHub data that first-class `gh pr` or `gh issue` commands do not expose. Do not use GitHub connectors, browser sessions, direct HTTP clients, app-token helpers, or alternate credentials unless the user explicitly overrides the global policy.
+
+## Fetch PR context
+
+Run the bundled helper by absolute path so it is never confused with target-repo files:
+
+```bash
+python3 "$HOME/.codex/skills/gh-prs/scripts/fetch_pr_context.py" "$PR_URL"
+```
+
+The helper uses the current `gh` authentication and writes PR metadata, reviews, inline comments, unresolved review threads, issue comments, diff, detected `codex-review` items, normalized review summaries, and a manifest.
+
+Read these first:
+
+- `review_summary.md`: human-readable PR state, unresolved codex-review threads, check groups, and suggested actions.
+- `review_summary.json`: structured IDs and action fields for automation.
+
+Use raw files such as `review_threads.json`, `review_comments.json`, and `reviews.json` only when the summary is ambiguous or an exact field is missing.
+
+If it fails due to auth or token scope, stop and tell the user to exit the session, source the correct project fine-grained token, and resume.
+
+## Thread state
+
+Fetch unresolved review threads with GraphQL; REST review comments alone do not tell whether a discussion is resolved:
+
+```bash
+gh api graphql \
+  -F owner="$OWNER" \
+  -F repo="$REPO" \
+  -F number="$NUMBER" \
+  -f query='
+    query($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) {
+          reviewThreads(first: 100) {
+            nodes {
+              id
+              isResolved
+              comments(first: 100) {
+                nodes {
+                  databaseId
+                  body
+                  path
+                  line
+                  originalLine
+                  url
+                  author { login }
+                }
+              }
+            }
+          }
+        }
+      }
+    }'
+```
+
+## Safe branch workflow
+
+Never push directly to the PR head branch when fixing review feedback unless the user explicitly asks for that exact branch update.
+
+```bash
+PR_HEAD_BRANCH="$(gh pr view "$PR_URL" --json headRefName -q .headRefName)"
+FIX_BRANCH="codex-fixes/${PR_HEAD_BRANCH}"
+gh pr checkout "$PR_URL"
+git switch "$PR_HEAD_BRANCH"
+git pull --ff-only
+git switch -C "$FIX_BRANCH"
+git push -u origin "$FIX_BRANCH"
+```
+
+If the branch already exists remotely, fetch and reuse it when it is clearly tied to the same PR:
+
+```bash
+git fetch origin "$FIX_BRANCH":"$FIX_BRANCH" || true
+git switch "$FIX_BRANCH"
+```
+
+Commit repo fixes on `"$FIX_BRANCH"` and reference the commit hash in the `#codex-reply`.
+
+## Reply to an inline review comment
+
+GitHub supports threaded replies for PR review comments by creating a new PR review comment that points at the existing comment id:
+
+```bash
+gh api \
+  "repos/$OWNER/$REPO/pulls/$NUMBER/comments" \
+  -f body="$BODY" \
+  -F in_reply_to="$COMMENT_ID"
+```
+
+Use this for `#codex-reply` responses tied to inline review comments. For code fixes, the body must start with:
+
+```text
+#codex-reply
+Fixed in <commit-hash>
+```
+
+Do not use a top-level issue comment for inline review-thread fixes.
+
+After posting `#codex-reply`, poll the same review thread until a follow-up reply appears with one of:
+
+```text
+Codex follow-up verdict: **AGREE**
+Codex follow-up verdict: **DISAGREE**
+Codex follow-up verdict: **NEEDS_INFO**
+```
+
+If the verdict is `AGREE`, resolve the review thread with GraphQL:
+
+```bash
+gh api graphql \
+  -F threadId="$THREAD_ID" \
+  -f query='
+    mutation($threadId: ID!) {
+      resolveReviewThread(input: {threadId: $threadId}) {
+        thread {
+          id
+          isResolved
+        }
+      }
+    }'
+```
+
+If the verdict is `DISAGREE` or `NEEDS_INFO`, make another fix, push it, and post another in-thread `#codex-reply` with the new commit hash. Stop and ask the user after more than two non-`AGREE` cycles for the same thread.
+
+## Add a top-level PR comment
+
+Use this for comments that are not tied to an inline review thread, including replies to top-level issue comments or review summaries:
+
+```bash
+gh api \
+  "repos/$OWNER/$REPO/issues/$NUMBER/comments" \
+  -f body="$BODY"
+```
+
+If answering a top-level comment, include the original comment URL in the reply body because the API does not support true threaded replies for issue comments.
+
+After fixing a `codex-review` review-summary finding, post an explanatory top-level comment that links the review summary and names the fixing commit. Do not post `#codex-review` by default; it triggers the issue-comment workflow path and does not satisfy cancelled or missing `pull_request_target` required checks.
+
+## Inspect PR checks and review state
+
+Use this to distinguish stale review decision, unresolved threads, and cancelled/failing checks:
+
+```bash
+gh pr view "$NUMBER" \
+  --repo "$OWNER/$REPO" \
+  --json reviewDecision,statusCheckRollup,headRefOid,url
+```
+
+Find recent workflow runs for the PR branch/head:
+
+```bash
+gh run list \
+  --repo "$OWNER/$REPO" \
+  --workflow "Codex PR Review" \
+  --branch "$PR_HEAD_BRANCH" \
+  --limit 10
+```
+
+Prefer rerunning cancelled or failed required check runs:
+
+```bash
+gh run rerun "$RUN_ID" --repo "$OWNER/$REPO"
+```
+
+If rerun is unavailable or does not create the required `pull_request_target` contexts, ask before using a no-op commit, amend, or other new push to trigger fresh required checks.
+
+## Update the PR description
+
+Prefer `gh pr edit --body-file` when it works:
+
+```bash
+gh pr edit "$NUMBER" --repo "$OWNER/$REPO" --body-file "$BODY_FILE"
+```
+
+If `gh pr edit` fails with a Projects Classic `projectCards` deprecation error, check `gh --version`. If `gh` is older than `2.82.1`, stop and tell the user to upgrade `gh`; do not automatically fall back to `gh api`.

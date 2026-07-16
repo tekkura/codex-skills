@@ -1,0 +1,26 @@
+{
+  "name": "tekkura-codex-skills",
+  "version": "0.1.0",
+  "description": "Reusable GitHub and multi-agent workflows for Codex.",
+  "author": {
+    "name": "Tekkura",
+    "url": "https://github.com/tekkura"
+  },
+  "homepage": "https://github.com/tekkura/codex-skills",
+  "repository": "https://github.com/tekkura/codex-skills",
+  "keywords": ["github", "pull-requests", "issues", "worktrees"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Tekkura Codex Skills",
+    "shortDescription": "Manage GitHub work and isolated agent worktrees.",
+    "longDescription": "Reusable workflows for GitHub pull requests, GitHub issues, and safe multi-agent Git worktree coordination.",
+    "developerName": "Tekkura",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Write"],
+    "defaultPrompt": [
+      "Review this GitHub pull request.",
+      "Create or update this GitHub issue.",
+      "Create an isolated worktree for this task."
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitHub PRs"
+  short_description: "Create, manage, review, and repair GitHub PRs through gh."
+  default_prompt: "Use gh-prs to create, update, locally review, or address feedback on a GitHub pull request through gh."

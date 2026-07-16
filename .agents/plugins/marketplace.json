@@ -1,0 +1,20 @@
+{
+  "name": "tekkura",
+  "interface": {
+    "displayName": "Tekkura"
+  },
+  "plugins": [
+    {
+      "name": "tekkura-codex-skills",
+      "source": {
+        "source": "local",
+        "path": "./plugins/tekkura-codex-skills"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

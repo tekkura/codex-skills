@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitHub Issues"
+  short_description: "Create, edit, triage, and comment on GitHub issues through gh."
+  default_prompt: "Use gh-issues to manage a GitHub issue with inferred defaults and confirmation before writes."

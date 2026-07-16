@@ -1,0 +1,4 @@
+interface:
+  display_name: "Multi-Agent Worktrees"
+  short_description: "Coordinate agents with Git worktrees."
+  default_prompt: "Use multi-agent-worktrees to isolate this task in its own branch and worktree."
