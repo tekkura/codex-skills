@@ -67,6 +67,9 @@ def main() -> int:
     print(f"Review decision: {pr.get('review_decision')}")
     print(f"Required checks: {check_summary(pr)}")
     print(f"Diff verified: {packet.get('diff_verified')}")
+    print(f"Canonical diff: {packet.get('canonical_diff_path')}")
+    changed_files = packet.get("changed_files") or []
+    print(f"Changed files: {', '.join(str(file) for file in changed_files) if changed_files else 'none'}")
     print(f"Worktree: {packet['worktree']['worktree']}")
     print(f"Current-session prompt: {packet['current_session_review']['prompt_file']}")
 

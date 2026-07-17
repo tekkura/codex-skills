@@ -288,6 +288,17 @@ def normalize_diff(diff_text: str) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+def changed_files_from_diff(diff_text: str) -> list[str]:
+    files: set[str] = set()
+    for line in diff_text.splitlines():
+        if not line.startswith("diff --git "):
+            continue
+        match = re.match(r"diff --git a/(.+?) b/(.+)$", line)
+        if match:
+            files.add(match.group(2))
+    return sorted(files)
+
+
 def verify_diff(worktree: Path, base_sha: str, head_sha: str, fetched_diff: str) -> dict[str, Any]:
     local_diff = run(["git", "diff", "--no-ext-diff", f"{base_sha}...{head_sha}"], cwd=worktree).stdout
     expected = normalize_diff(fetched_diff)
@@ -307,7 +318,8 @@ def verify_diff(worktree: Path, base_sha: str, head_sha: str, fetched_diff: str)
         )[:80]
     return {
         "ok": ok,
-        "local_files": sorted(run(["git", "diff", "--name-only", f"{base_sha}...{head_sha}"], cwd=worktree).stdout.splitlines()),
+        "local_diff": local_diff,
+        "local_files": changed_files_from_diff(local_diff),
         "mismatch_preview": mismatch_preview,
     }
 
@@ -588,6 +600,7 @@ def build_report(
         "head_sha": worktree_state["head_sha"],
         "worktree": worktree_state,
         "diff_verification": diff_verification,
+        "canonical_diff_path": str(context["dir"].parent / "pr.diff"),
         "review_config": review_config,
         "current_session_review": current_session_review,
         "thread_assessments": thread_assessments,
@@ -634,6 +647,7 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
         },
         "worktree": report["worktree"],
         "changed_files": report["diff_verification"].get("local_files") or [],
+        "canonical_diff_path": report.get("canonical_diff_path"),
         "diff_verified": report["diff_verification"].get("ok"),
         "current_session_review": report["current_session_review"],
         "unresolved_thread_assessments": [
@@ -683,6 +697,8 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
         f"- Review decision: `{pr.get('review_decision')}`",
         f"- Checks: success={checks.get('success', 0)} failed={checks.get('failed', 0)} pending={checks.get('pending', 0)} cancelled={checks.get('cancelled', 0)} other={checks.get('other', 0)}",
         f"- Diff verified: `{packet.get('diff_verified')}`",
+        f"- Canonical diff: `{packet.get('canonical_diff_path')}`",
+        f"- Changed files: {', '.join(packet.get('changed_files') or []) or 'none'}",
         f"- Worktree: `{packet['worktree']['worktree']}`",
         f"- Current-session prompt: `{packet['current_session_review']['prompt_file']}`",
         "",
@@ -753,6 +769,8 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
         f"- Base: `{report.get('base_ref')}` `{report['worktree']['base_sha']}`",
         f"- Head: `{report.get('head_ref')}` `{report['worktree']['head_sha']}`",
         f"- Diff verified: `{report['diff_verification']['ok']}`",
+        f"- Canonical diff: `{report.get('canonical_diff_path')}`",
+        f"- Changed files: {', '.join(report['diff_verification'].get('local_files') or []) or 'none'}",
         f"- Review decision: `{report.get('review_decision')}`",
         "",
         "## Unresolved Thread Assessments",
@@ -921,6 +939,9 @@ def main() -> int:
         )
         if not diff_verification["ok"]:
             raise ReportError("Local diff does not match fetched PR diff")
+        canonical_diff_path = out_dir / "pr.diff"
+        canonical_diff_path.write_text(diff_verification.get("local_diff") or "", encoding="utf-8")
+        diff_verification.pop("local_diff", None)
 
         review_config = resolve_review_config(worktree)
         current_session_review = build_current_session_review_context(
@@ -971,6 +992,7 @@ def main() -> int:
                     "worktree": worktree_state["worktree"],
                     "branch": worktree_state.get("branch") or "",
                     "checkout_mode": worktree_state.get("checkout_mode") or "detached",
+                    "canonical_diff": str(canonical_diff_path),
                     "current_session_review_prompt": current_session_review["prompt_file"],
                 },
                 indent=2,
