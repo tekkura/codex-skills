@@ -162,15 +162,19 @@ If answering a top-level comment, include the original comment URL in the reply 
 
 After fixing a `codex-review` review-summary finding, post an explanatory top-level comment that links the review summary and names the fixing commit. Do not post `#codex-review` by default; it triggers the issue-comment workflow path and does not satisfy cancelled or missing `pull_request_target` required checks.
 
-## Inspect PR checks and review state
+## Inspect PR checks and review state after approved fixes
 
-Use this to distinguish stale review decision, unresolved threads, and cancelled/failing checks:
+For initial pre-approval review, use `approval_packet.json` and `approval_packet.md`; do not run live `gh pr checks` or `gh pr view` to rediscover fields already in the packet. The packet contains base/head SHAs, review decision, unresolved threads, and required check groups/counts.
+
+After approved fixes or review-thread replies, prefer re-running `review_pr_for_approval.py` and reading the refreshed packet. Use this live fallback only when the packet cannot be refreshed or appears inconsistent:
 
 ```bash
 gh pr view "$NUMBER" \
   --repo "$OWNER/$REPO" \
   --json reviewDecision,statusCheckRollup,headRefOid,url
 ```
+
+Use the packet `base_sha` for the base side; do not request unsupported `baseRefOid` fields from `gh pr view`.
 
 Find recent workflow runs for the PR branch/head:
 
