@@ -10,18 +10,18 @@ Run the bundled canonical helper by absolute path so it is never confused with t
 python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py "$PR_URL"
 ```
 
-The helper uses the current `gh` authentication, creates or reuses the isolated PR worktree, fetches the exact base/head SHAs, verifies the local diff against the fetched PR diff, runs the local Codex review gate, and writes a decision-ready approval report. It performs local checkout/artifact writes only; it does not edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
+The helper uses the current `gh` authentication, creates or reuses the isolated PR worktree, fetches the exact base/head SHAs, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a decision-ready approval report. It performs local checkout/artifact writes only; it does not run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
 
 Read these first:
 
-- `review_report.md`: human-readable PR state, worktree state, unresolved-thread assessments, local-review findings, proposed commit groups, draft responses, check groups, and write categories that require later approval.
+- `review_report.md`: human-readable PR state, worktree state, unresolved-thread assessments, current-session review prompt path, proposed commit groups, draft responses, check groups, and write categories that require later approval.
 - `review_report.json`: structured report fields for automation.
 
 Use raw files under the helper's context artifacts, such as `review_threads.json`, `review_comments.json`, and `reviews.json`, only when the report is ambiguous or an exact field is missing.
 
 If it fails due to auth or token scope, stop and tell the user to exit the session, source the correct project fine-grained token, and resume.
 
-If it fails because local Codex review hit sandbox, network, or permission restrictions, retry the same helper command once with escalated execution rather than hand-building an alternate `codex review` command.
+If it fails because GitHub fetch or worktree preparation hit sandbox, network, or permission restrictions, retry the same helper command once with escalated execution. Do not hand-build an alternate `codex review` command.
 
 ## Fetch PR context only
 

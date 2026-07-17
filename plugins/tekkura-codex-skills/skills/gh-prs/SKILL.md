@@ -34,11 +34,11 @@ When given a PR URL or asked to process review feedback, skip the generic discov
 python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py "<pr-url>"
 ```
 
-Read `review_report.md` first, then use `review_report.json` only for targeted field extraction. Do not pretty-print or dump the entire JSON report with commands such as `jq '.'` or `python3 -m json.tool`; extract only the fields needed for the approval prompt. The report files contain normalized PR metadata, PR worktree state, diff verification, unresolved-thread assessments, local Codex review output, proposed commit grouping, draft responses, check state, and exact write categories that require later approval. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the normalized report. Use raw artifacts only when the report is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
+Read `review_report.md` first, then use `review_report.json` only for targeted field extraction. Do not pretty-print or dump the entire JSON report with commands such as `jq '.'` or `python3 -m json.tool`; extract only the fields needed for the approval prompt. The report files contain normalized PR metadata, PR worktree state, diff verification, unresolved-thread assessments, a workflow-equivalent review prompt for the current Codex session, proposed commit grouping, draft responses, check state, and exact write categories that require later approval. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the normalized report. Use raw artifacts only when the report is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
 
-If the helper reports a sandbox, network, or permission failure while running local Codex review, retry the same helper command once with escalated execution. If that escalation is rejected because fetching GitHub data or running `codex review` would export PR/worktree code or metadata to GitHub/OpenAI without explicit approval, stop and ask the user to approve those exact actions. Do not continue with a manual or ad hoc fallback such as `gh pr diff`, raw `gh api` file reads, repeated `jq` parsing, browser/API alternatives, a separate `codex review` command, or a stale-base review.
+If the helper reports a sandbox, network, or permission failure while fetching GitHub data or preparing the PR worktree, retry the same helper command once with escalated execution. The helper must not invoke a nested `codex review` command. If escalation is rejected for GitHub data access, stop and ask the user to approve that GitHub fetch/worktree preparation. Do not continue with a manual or ad hoc fallback such as `gh pr diff`, raw `gh api` file reads, repeated `jq` parsing, browser/API alternatives, a separate `codex review` command, or a stale-base review.
 
-Before asking for approval, replace any report field that says agent assessment is required by inspecting the exact reported PR worktree. The approval prompt must contain concrete current-code assessments and proposed fixes or rationales, not helper placeholders.
+Before asking for approval, read the generated current-session review prompt and replace any report field that says agent assessment is required by inspecting the exact reported PR worktree. The approval prompt must contain concrete current-code assessments, current-session review findings, and proposed fixes or rationales, not helper placeholders.
 
 ## Default Meaning Of Review
 
@@ -56,16 +56,16 @@ Default workflow:
 8. For every unresolved inline review thread fixed, reply in-thread with `#codex-reply` and `Fixed in <commit>`, wait for the `codex-reply` verdict, and resolve threads that return `AGREE`.
 9. Report remaining unresolved threads, review decision, and required check state.
 
-If the report finds no unresolved valid review issues and no local-review issues, stop and say the PR looks good to merge, subject to required checks and repository policy.
+If the report and current-session review find no unresolved valid review issues, stop and say the PR looks good to merge, subject to required checks and repository policy.
 
-Do not require the user to explicitly mention `#codex-reply`, unresolved threads, local review, or check state for this behavior. Those are default responsibilities of PR review.
+Do not require the user to explicitly mention `#codex-reply`, unresolved threads, current-session review, or check state for this behavior. Those are default responsibilities of PR review.
 
 ## Existing PR Approval Response Contract
 
 For a fresh existing-PR review, the user-facing response must be decision-ready and must contain:
 
 1. Assessments of all unresolved threads, including classification, exact comment URL, file/line, current-code assessment, proposed fix or rationale, planned commit assignment, and draft in-thread response.
-2. Newly discovered local-review findings from the local Codex review gate.
+2. Newly discovered findings from the current-session review of the generated workflow-equivalent prompt and exact PR worktree.
 3. Proposed fixes grouped into meaningful commits.
 4. Files, findings, and validation associated with each proposed commit.
 5. Draft inline and top-level responses, using placeholder future commits such as `<Change 1 commit>` and listing exact target URLs for every top-level response.
@@ -95,7 +95,7 @@ Unresolved thread assessments:
    - Planned commit:
    - Draft inline response:
 
-New local-review findings:
+New current-session review findings:
 1. <finding or None>
 
 Proposed commits:
@@ -130,15 +130,15 @@ When the user omits fields, infer conservative defaults and confirm before writi
 
 Confirmation must include the exact repository, head, base, title/body summary, draft/readiness state, metadata, and the precise write command or API action category.
 
-## Local Codex Review Gate
+## Current-Session Review Gate
 
-Before `gh pr create`, before marking a draft PR ready, before any substantial pre-publication PR body update, and whenever the user asks to review an existing PR locally, reproduce the shared `codex-review` prompt locally and run local Codex review. Do not substitute a separate heuristic checklist as the primary review.
+Before `gh pr create`, before marking a draft PR ready, before any substantial pre-publication PR body update, and whenever the user asks to review an existing PR locally, reproduce the shared `codex-review` prompt locally and have the current Codex session perform that review. Do not invoke a nested `codex review` command and do not substitute a separate heuristic checklist as the primary review.
 
-Use this gate when the repo contains `.github/workflows/codex-review.yml` and `.github/codex/prompts/review.md`. If either is missing, run a clearly labeled best-effort local review and say it is not equivalent to the shared workflow.
+Use this gate when the repo contains `.github/workflows/codex-review.yml` and `.github/codex/prompts/review.md`. If either is missing, run a clearly labeled best-effort current-session review and say it is not equivalent to the shared workflow.
 
-Required local review workflow:
+Required current-session review workflow:
 
-1. Finish or check out the candidate branch content to review. For new PRs, prefer committed candidate changes so `codex review --base <base>` reviews the same content that will be pushed. For existing PRs, check out the PR head or otherwise ensure local `HEAD` matches the PR head SHA before reviewing.
+1. Finish or check out the candidate branch content to review. For new PRs, prefer committed candidate changes so the current session reviews the same content that will be pushed. For existing PRs, check out the PR head or otherwise ensure local `HEAD` matches the PR head SHA before reviewing.
 2. Use the exact PR body for review. For new PRs, draft the body that will be passed to `gh pr create` or `gh pr edit` and write it to a temp file. For existing PRs, fetch the body with `gh pr view --json body` and write that exact body to a temp file.
 3. Resolve the base branch, selected milestone title/description if any, review prompt path, and model.
    - Read the wrapper `.github/workflows/codex-review.yml` when present.
@@ -153,21 +153,14 @@ Required local review workflow:
 python3 "$HOME/.codex/skills/gh-prs/scripts/build_local_codex_review_prompt.py" --pr-body-file /tmp/pr-body.md --base <base> --head HEAD [--milestone-title "<milestone-title>" --milestone-description-file /tmp/pr-milestone.md]
 ```
 
-5. Run local review:
-
-```bash
-codex -m <model> review --base <base>
-```
-
-The prompt file is still built and kept as an audit artifact. If the installed Codex CLI supports passing a custom review prompt together with `--base`, the canonical helper may pass it; current Codex CLI versions reject that combination, so the helper records `prompt_passed_to_cli=false` and the prompt limitation in `review_report.json`.
-
-6. Treat strict JSON `comments` from the review output as blocking findings. If output is not strict JSON, read it as review feedback and do not treat the PR as review-clean without user confirmation.
+5. Read the generated prompt file and inspect the exact worktree. Treat this as the review prompt for the current Codex session.
+6. Report any current-session review findings as blocking findings. Do not treat the PR as review-clean until the current session has inspected the generated prompt context and exact diff/worktree.
 7. If findings exist, fix them before PR creation when implementation approval covers fixes. Otherwise report findings and stop before GitHub writes.
-8. Re-run local review after fixes until no blocking findings remain or the user explicitly overrides.
+8. Re-run the helper and current-session review after fixes until no blocking findings remain or the user explicitly overrides.
 
 Milestone context comes only from the GitHub milestone assigned to the PR. If no milestone is selected, review without milestone context. If a milestone is selected but its description is empty, include the milestone title and an empty description; do not search local docs for substitute requirements.
 
-The PR body used by the local review must be the same body used for the GitHub write. If the body changes after review, re-run the gate.
+The PR body used by the current-session review must be the same body used for the GitHub write. If the body changes after review, re-run the gate.
 
 ## Existing PR Review Feedback
 
@@ -184,7 +177,7 @@ Workflow:
    - Fall back to `AGENTS.md` only if the policy file is absent.
    - Use the PR milestone description as the only milestone-scoped review context.
    - Do not read local milestone, migration, or implementation-plan docs as PR requirements.
-3. Identify actionable items from `review_report.json` fields: `thread_assessments`, `new_local_review_findings`, `proposed_commits`, `draft_top_level_responses`, and `write_categories_after_approval`.
+3. Identify actionable items from `review_report.json` fields: `thread_assessments`, `current_session_review`, `proposed_commits`, `draft_top_level_responses`, and `write_categories_after_approval`.
 4. Summarize all findings and proposed fixes according to the approval response contract, then wait for user approval before editing or writing to GitHub.
 6. After approval, determine whether each item needs a repo diff or GitHub-side change.
 7. Apply the response path below, then re-fetch context and inspect `reviewDecision`, unresolved threads, required checks, and head SHA.

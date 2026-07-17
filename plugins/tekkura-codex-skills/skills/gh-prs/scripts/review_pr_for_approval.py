@@ -3,8 +3,9 @@
 
 This is the canonical existing-PR review entrypoint for the gh-prs skill. It
 fetches GitHub state, prepares an isolated local checkout at the exact PR head,
-runs the local Codex review gate, and writes concise report artifacts for the
-agent to use before asking the user for approval.
+builds the same review prompt/context used by the PR review workflow, and
+writes concise report artifacts for the current agent to review before asking
+the user for approval.
 """
 
 from __future__ import annotations
@@ -51,11 +52,6 @@ def parse_args() -> argparse.Namespace:
         "--worktree-root",
         help="Directory for PR checkout state. Defaults to <out-dir>/worktree.",
     )
-    parser.add_argument(
-        "--codex-bin",
-        default="codex",
-        help="Codex executable to run for the local review gate.",
-    )
     return parser.parse_args()
 
 
@@ -97,7 +93,6 @@ def run(
             token in lower_stderr
             for token in (
                 "api.github.com",
-                "api.openai.com",
                 "check your internet connection",
                 "connection",
                 "could not resolve",
@@ -332,45 +327,7 @@ def write_review_inputs(out_dir: Path, pr: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_codex_findings(output: str) -> dict[str, Any]:
-    try:
-        payload = json.loads(output)
-    except json.JSONDecodeError:
-        raw_summary = output.strip()[:4000]
-        comments = []
-        if "Review comment:" in output or re.search(r"^\s*-\s*\[P[0-3]\]", output, flags=re.MULTILINE):
-            comments.append(
-                {
-                    "source": "local_codex_review_text",
-                    "body": raw_summary,
-                }
-            )
-        return {
-            "strict_json": False,
-            "comments": comments,
-            "raw_summary": raw_summary,
-        }
-    comments = payload.get("comments") if isinstance(payload, dict) else None
-    if not isinstance(comments, list):
-        comments = []
-    return {
-        "strict_json": True,
-        "comments": comments,
-        "raw_summary": "",
-    }
-
-
-def remove_python_caches(worktree: Path) -> None:
-    for cache_dir in worktree.rglob("__pycache__"):
-        if ".git" in cache_dir.parts:
-            continue
-        for child in cache_dir.iterdir():
-            child.unlink()
-        cache_dir.rmdir()
-
-
-def run_local_review(
-    args: argparse.Namespace,
+def build_current_session_review_context(
     out_dir: Path,
     worktree: Path,
     base_sha: str,
@@ -401,35 +358,15 @@ def run_local_review(
         build_cmd.extend(["--milestone-description-file", str(inputs["milestone_description_file"])])
     run(build_cmd, cwd=worktree)
 
-    supports_prompt_with_base = review_config.get("supports_prompt_with_base", False)
-    review_cmd = [args.codex_bin, "-m", review_config["model"], "review", "--base", base_sha]
-    input_text = None
-    if supports_prompt_with_base:
-        input_text = prompt_file.read_text(encoding="utf-8")
-        review_cmd.append("-")
-    proc = run(review_cmd, cwd=worktree, input_text=input_text, check=False)
-    combined = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-    parsed = parse_codex_findings(proc.stdout.strip())
     return {
-        "command": review_cmd,
-        "returncode": proc.returncode,
         "prompt_file": str(prompt_file),
-        "prompt_passed_to_cli": supports_prompt_with_base,
-        "prompt_limitation": (
-            ""
-            if supports_prompt_with_base
-            else "This Codex CLI rejects a custom review prompt with --base; prompt was built for audit but not passed to codex review."
-        ),
-        "strict_json": parsed["strict_json"],
-        "comments": parsed["comments"],
-        "raw_summary": parsed["raw_summary"],
-        "stdout": proc.stdout.strip(),
-        "stderr": proc.stderr.strip(),
-        "output_file": str(out_dir / "local_codex_review_output.txt"),
-        "requires_escalated_retry": proc.returncode != 0 and any(
-            token in combined.lower()
-            for token in ("permission", "sandbox", "network", "dns", "api.openai.com", "connection")
-        ),
+        "pr_body_file": str(inputs["pr_body_file"]),
+        "milestone_title": inputs["milestone_title"],
+        "milestone_description_file": str(inputs["milestone_description_file"]) if inputs["milestone_description_file"] else "",
+        "workflow_model": review_config["model"],
+        "base_sha": base_sha,
+        "head_sha": head_sha,
+        "agent_action": "The current Codex session must read this prompt and inspect the exact worktree to identify additional review findings before asking for approval.",
     }
 
 
@@ -492,7 +429,7 @@ def build_report(
     worktree_state: dict[str, Any],
     diff_verification: dict[str, Any],
     review_config: dict[str, Any],
-    local_review: dict[str, Any],
+    current_session_review: dict[str, Any],
 ) -> dict[str, Any]:
     summary = context["summary"]
     pr = context["pr"]
@@ -523,7 +460,6 @@ def build_report(
             }
         )
 
-    local_comments = local_review.get("comments") or []
     proposed_commits = []
     for item in thread_assessments:
         proposed_commits.append(
@@ -533,16 +469,6 @@ def build_report(
                 "files": [item["file"]] if item.get("file") else [],
                 "findings": [item["comment_url"]] if item.get("comment_url") else [],
                 "validation": ["Re-run the canonical PR review helper after edits."],
-            }
-        )
-    if local_comments:
-        proposed_commits.append(
-            {
-                "label": f"Change {len(proposed_commits) + 1}",
-                "purpose": "Address newly discovered local Codex review findings.",
-                "files": sorted({str(item.get("path") or item.get("file") or "") for item in local_comments if isinstance(item, dict)}),
-                "findings": local_comments,
-                "validation": ["Re-run local Codex review until it returns no blocking comments."],
             }
         )
 
@@ -569,9 +495,9 @@ def build_report(
         "worktree": worktree_state,
         "diff_verification": diff_verification,
         "review_config": review_config,
-        "local_review": local_review,
+        "current_session_review": current_session_review,
         "thread_assessments": thread_assessments,
-        "new_local_review_findings": local_comments,
+        "new_current_session_review_findings": [],
         "proposed_commits": proposed_commits,
         "draft_top_level_responses": [
             {
@@ -588,7 +514,7 @@ def build_report(
             "PR review is ready for approval. No writes have been performed.",
             "PR state",
             "Unresolved thread assessments",
-            "New local-review findings",
+            "New current-session review findings",
             "Proposed commits",
             "Draft top-level responses",
             "Write categories after approval",
@@ -650,27 +576,26 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
     else:
         lines.extend(["- None", ""])
 
-    lines.extend(["## Local Codex Review", ""])
-    local_review = report["local_review"]
+    lines.extend(["## Current-Session Review Context", ""])
+    current_session_review = report["current_session_review"]
     lines.extend(
         [
-            f"- Command: `{' '.join(local_review['command'])}`",
-            f"- Return code: `{local_review['returncode']}`",
-            f"- Strict JSON: `{local_review['strict_json']}`",
-            f"- Findings: `{len(report['new_local_review_findings'])}`",
-            f"- Requires escalated retry: `{local_review['requires_escalated_retry']}`",
-            f"- Prompt passed to CLI: `{local_review.get('prompt_passed_to_cli')}`",
+            f"- Workflow-equivalent prompt: `{current_session_review['prompt_file']}`",
+            f"- PR body file: `{current_session_review['pr_body_file']}`",
+            f"- Base/head: `{current_session_review['base_sha']}` / `{current_session_review['head_sha']}`",
+            f"- Workflow model setting: `{current_session_review['workflow_model']}`",
+            f"- Agent action: {current_session_review['agent_action']}",
             "",
         ]
     )
-    if local_review.get("prompt_limitation"):
-        lines.extend([f"- Prompt limitation: {local_review['prompt_limitation']}", ""])
-    if report["new_local_review_findings"]:
-        for finding in report["new_local_review_findings"]:
-            lines.append(f"- `{finding.get('path') or finding.get('file') or '(unknown)'}`: {finding.get('body') or finding}")
-        lines.append("")
-    elif local_review.get("raw_summary"):
-        lines.extend(["```text", local_review["raw_summary"], "```", ""])
+    if current_session_review.get("milestone_title"):
+        lines.extend(
+            [
+                f"- Milestone: `{current_session_review['milestone_title']}`",
+                f"- Milestone description file: `{current_session_review['milestone_description_file']}`",
+                "",
+            ]
+        )
 
     lines.extend(["## Proposed Commits", ""])
     if report["proposed_commits"]:
@@ -719,7 +644,7 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
             "   - Planned commit:",
             "   - Draft inline response:",
             "",
-            "New local-review findings:",
+            "New current-session review findings:",
             "1. <finding or None>",
             "",
             "Proposed commits:",
@@ -768,8 +693,7 @@ def main() -> int:
             raise ReportError("Local diff does not match fetched PR diff")
 
         review_config = resolve_review_config(worktree)
-        local_review = run_local_review(
-            args,
+        current_session_review = build_current_session_review_context(
             out_dir,
             worktree,
             worktree_state["base_sha"],
@@ -777,15 +701,7 @@ def main() -> int:
             context["pr"],
             review_config,
         )
-        remove_python_caches(worktree)
         ensure_clean_worktree(worktree)
-        local_review_output = "\n".join(
-            part for part in (local_review.pop("stdout", ""), local_review.pop("stderr", "")) if part
-        )
-        Path(local_review["output_file"]).write_text(
-            local_review_output,
-            encoding="utf-8",
-        )
 
         report = build_report(
             args.pr_url,
@@ -796,7 +712,7 @@ def main() -> int:
             worktree_state,
             diff_verification,
             review_config,
-            local_review,
+            current_session_review,
         )
         write_json(out_dir / "review_report.json", report)
         write_markdown_report(out_dir / "review_report.md", report)
@@ -819,7 +735,7 @@ def main() -> int:
                     "worktree_state": str(worktree_state_path),
                     "worktree": worktree_state["worktree"],
                     "branch": worktree_state["branch"],
-                    "requires_escalated_retry": local_review["requires_escalated_retry"],
+                    "current_session_review_prompt": current_session_review["prompt_file"],
                 },
                 indent=2,
                 sort_keys=True,
