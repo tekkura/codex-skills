@@ -38,7 +38,7 @@ Run the helper from the target repository checkout. It prepares its review check
 
 For existing-PR review, unrelated source-checkout dirt such as untracked cache files must not block the read-only review-preparation flow. Dirty-state enforcement applies to the prepared PR worktree. Stop for source-checkout dirt only when it prevents repository/remote detection or when the approved task will edit that source checkout.
 
-Read `approval_packet.md` first, then run `print_approval_packet.py` on `approval_packet.json` for the structured details needed in the approval prompt. The packet is authoritative for pre-approval PR state: base/head refs and SHAs, review decision, unresolved threads, required check groups/counts, canonical full-diff artifact path, changed files, and write categories. Do not run `gh pr checks`, `gh pr view`, or extra status/diff commands during the initial pre-approval review unless the packet is missing, stale, or internally inconsistent. Read the helper-generated `pr.diff` artifact for full PR diff context; do not run exploratory `git diff --name-only`, `git diff --stat`, or full raw `git diff` commands unless the artifact is missing or a concrete inconsistency must be debugged. Use `approval_packet.json` only for targeted field extraction when the printer lacks a specific field; do not use ad hoc Python snippets, repeated `jq`, `jq '.'`, `python3 -m json.tool`, or raw JSON dumps for normal approval parsing. Keep `review_report.md` and `review_report.json` as verbose debugging artifacts. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the packet. Use raw artifacts only when the packet is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
+Read `approval_packet.md` first, then run `print_approval_packet.py` on `approval_packet.json` for the structured details needed in the approval prompt. The packet is authoritative for pre-approval PR state: base/head refs and SHAs, review decision, unresolved threads, required check groups/counts, canonical full-diff artifact path, changed files, suggested fix branch, and write categories. Do not run `gh pr checks`, `gh pr view`, or extra status/diff commands during the initial pre-approval review unless the packet is missing, stale, or internally inconsistent. Read the helper-generated `pr.diff` artifact for full PR diff context; do not run exploratory `git diff --name-only`, `git diff --stat`, or full raw `git diff` commands unless the artifact is missing or a concrete inconsistency must be debugged. Use `approval_packet.json` only for targeted field extraction when the printer lacks a specific field; do not use ad hoc Python snippets, repeated `jq`, `jq '.'`, `python3 -m json.tool`, or raw JSON dumps for normal approval parsing. Keep `review_report.md` and `review_report.json` as verbose debugging artifacts. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the packet. Use raw artifacts only when the packet is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
 
 If the helper reports a sandbox, network, or permission failure while fetching GitHub data or preparing the PR worktree, retry the same helper command once with escalated execution. The helper must not invoke a nested `codex review` command. If escalation is rejected for GitHub data access, stop and ask the user to approve that GitHub fetch/worktree preparation. Do not continue with a manual or ad hoc fallback such as `gh pr diff`, raw `gh api` file reads, repeated `jq` parsing, browser/API alternatives, a separate `codex review` command, or a stale-base review.
 
@@ -72,9 +72,9 @@ For a fresh existing-PR review, the user-facing response must be decision-ready 
 2. Newly discovered findings from the current-session review of the generated workflow-equivalent prompt and exact PR worktree.
 3. Proposed fixes grouped into meaningful commits.
 4. Files, findings, and validation associated with each proposed commit.
-5. Draft inline and top-level responses, using placeholder future commits such as `<Change 1 commit>` and listing exact target URLs for every top-level response.
+5. Draft inline responses, using placeholder future commits such as `<Change 1 commit>`.
 6. Exact base/head SHAs, current review decision, and required-check state.
-7. Exact write categories that would follow approval, such as repo edits, commits, pushes, review-thread replies, top-level PR comments, thread resolutions, or check reruns.
+7. Exact write categories that would follow approval, such as repo edits, commits, pushes, review-thread replies, thread resolutions, or check reruns.
 8. A direct request for the user to approve all items, approve selected items, or revise the proposal.
 
 No file edits, commits, pushes, comments, thread resolutions, PR metadata writes, merges, closes, or check reruns may occur before that approval. If no valid unresolved or new issues exist, report that the PR looks mergeable, subject to remaining checks and review state.
@@ -109,8 +109,7 @@ Proposed commits:
    - Validation:
 
 Draft top-level responses:
-1. <exact target URL or None>
-   - Draft response:
+1. None unless the user explicitly requested non-inline PR comments.
 
 Write categories after approval:
 - <exact category>
@@ -119,7 +118,7 @@ Approval request:
 Approve all items, approve selected items, or revise the proposal.
 ```
 
-The final response must replace every helper placeholder such as `Agent must inspect...`, `Planned response:`, or `<Change commit>` with concrete text, except future commit hashes must remain placeholders such as `<Change 1 commit>`. The `Base/head`, unresolved-thread `Comment URL`, and draft top-level response target fields must contain exact SHAs and URLs from the report, not summaries or labels.
+The final response must replace every helper placeholder such as `Agent must inspect...`, `Planned response:`, or `<Change commit>` with concrete text, except future commit hashes must remain placeholders such as `<Change 1 commit>`. The `Base/head` and unresolved-thread `Comment URL` fields must contain exact SHAs and URLs from the report, not summaries or labels.
 
 ## Defaults And Confirmation
 
@@ -182,15 +181,15 @@ Workflow:
    - Fall back to `AGENTS.md` only if the policy file is absent.
    - Use the PR milestone description as the only milestone-scoped review context.
    - Do not read local milestone, migration, or implementation-plan docs as PR requirements.
-3. Identify actionable items from `approval_packet.json` fields: `unresolved_thread_assessments`, `current_session_review`, `proposed_commits`, `draft_top_level_responses`, `non_actionable_top_level_targets`, and `write_categories_after_approval`.
+3. Identify actionable items from `approval_packet.json` fields: `unresolved_thread_assessments`, `current_session_review`, `proposed_commits`, `suggested_fix_branch`, and `write_categories_after_approval`. Treat `non_actionable_top_level_targets` as context only.
 4. Summarize all findings and proposed fixes according to the approval response contract, then wait for user approval before editing or writing to GitHub.
 6. After approval, determine whether each item needs a repo diff or GitHub-side change.
 7. Apply the response path below, then re-run `review_pr_for_approval.py` and inspect the refreshed packet's `review_decision`, unresolved threads, required check groups/counts, and head SHA. Use live `gh pr view` or `gh pr checks` only if the refreshed packet is missing or inconsistent.
 
 When repo changes are needed, work on a safety branch, not the PR head branch:
 
-- Check out the PR branch if needed.
-- Derive or reuse `codex-fixes/<pr-head-branch>` from the latest PR head tip.
+- Use the helper packet's `suggested_fix_branch` value.
+- Create that flat safety branch from the prepared PR worktree's current HEAD.
 - Commit fixes on the safety branch and push that branch.
 - Reference the fixing commit hash in each response.
 
@@ -198,7 +197,7 @@ When repo changes are needed, work on a safety branch, not the PR head branch:
 
 ### Inline Review Threads
 
-- Reply in-thread using the PR review comment reply API, not a normal PR comment.
+- Reply in-thread using `python3 <gh-prs-skill-dir>/scripts/post_review_reply.py`, not handwritten `gh api` calls and not normal PR comments.
 - Any unresolved inline review thread from `review_threads.json` or `/pulls/{number}/comments` must receive an in-thread `#codex-reply` when fixed, even if the fix is a PR description/body change.
 - Code-fix replies must start exactly:
 
@@ -221,8 +220,9 @@ Fixed in <commit-hash>
 ### Review-Summary Findings
 
 - Review summaries such as `pullrequestreview-...` do not have a true thread target through the issue-comment API.
-- If a review-summary finding required a repo diff, first commit and push the fix.
-- Post a normal PR comment linking the review summary and explaining the fix. Include the exact commit hash.
+- Treat review-summary text as context for the unresolved inline threads and current-session review.
+- Do not post top-level PR comments for review-summary findings by default, even after approval.
+- Post a top-level PR comment only when the user explicitly asks for a non-inline comment or the approved fix has no inline review-thread target.
 - Do not post `#codex-review` by default. It triggers the issue-comment workflow path and does not satisfy cancelled or missing `pull_request_target` required checks.
 - If `reviewDecision` remains `CHANGES_REQUESTED`, inspect unresolved review threads first. If none remain, report that a successful new Codex PR Review check or reviewer action is needed to supersede the stale review decision.
 
