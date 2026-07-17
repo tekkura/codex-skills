@@ -70,7 +70,6 @@ def main() -> int:
     print(f"Canonical diff: {packet.get('canonical_diff_path')}")
     changed_files = packet.get("changed_files") or []
     print(f"Changed files: {', '.join(str(file) for file in changed_files) if changed_files else 'none'}")
-    print(f"Suggested fix branch: {packet.get('suggested_fix_branch')}")
     print(f"Worktree: {packet['worktree']['worktree']}")
     print(f"Current-session prompt: {packet['current_session_review']['prompt_file']}")
 

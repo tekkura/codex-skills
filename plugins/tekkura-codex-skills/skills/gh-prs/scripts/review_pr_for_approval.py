@@ -448,9 +448,7 @@ def classify_thread(thread: dict[str, Any]) -> str:
     verdict = thread.get("codex_verdict")
     action = thread.get("suggested_action")
     if verdict == "AGREE":
-        return "agree-ready-to-resolve"
-    if action == "awaiting_verdict":
-        return "awaiting-verdict"
+        return "already-acknowledged"
     if action == "needs_followup_fix":
         return "needs-follow-up"
     if action == "needs_codex_reply":
@@ -582,8 +580,8 @@ def build_report(
 
     write_categories = []
     if proposed_commits:
-        write_categories.extend(["repo file edits", "git commits", "git push to approved branch"])
-    if any(item["classification"] in ("valid-unfixed", "needs-follow-up") for item in thread_assessments):
+        write_categories.extend(["repo file edits", "git commits", "git push to PR head branch"])
+    if thread_assessments:
         write_categories.append("inline review-thread #codex-reply comments")
     if top_level_responses:
         write_categories.append("top-level PR comments for review-summary findings")
@@ -600,7 +598,6 @@ def build_report(
         "base_sha": worktree_state["base_sha"],
         "head_ref": str(((pr.get("head") or {}).get("ref") or "")).strip(),
         "head_sha": worktree_state["head_sha"],
-        "suggested_fix_branch": f"codex-fixes-pr-{number}",
         "worktree": worktree_state,
         "diff_verification": diff_verification,
         "canonical_diff_path": str(context["dir"].parent / "pr.diff"),
@@ -649,7 +646,6 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
             "required_check_groups": checks.get("groups") or {},
         },
         "worktree": report["worktree"],
-        "suggested_fix_branch": report.get("suggested_fix_branch"),
         "changed_files": report["diff_verification"].get("local_files") or [],
         "canonical_diff_path": report.get("canonical_diff_path"),
         "diff_verified": report["diff_verification"].get("ok"),
@@ -703,7 +699,6 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
         f"- Diff verified: `{packet.get('diff_verified')}`",
         f"- Canonical diff: `{packet.get('canonical_diff_path')}`",
         f"- Changed files: {', '.join(packet.get('changed_files') or []) or 'none'}",
-        f"- Suggested fix branch: `{packet.get('suggested_fix_branch')}`",
         f"- Worktree: `{packet['worktree']['worktree']}`",
         f"- Current-session prompt: `{packet['current_session_review']['prompt_file']}`",
         "",
@@ -776,7 +771,6 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
         f"- Diff verified: `{report['diff_verification']['ok']}`",
         f"- Canonical diff: `{report.get('canonical_diff_path')}`",
         f"- Changed files: {', '.join(report['diff_verification'].get('local_files') or []) or 'none'}",
-        f"- Suggested fix branch: `{report.get('suggested_fix_branch')}`",
         f"- Review decision: `{report.get('review_decision')}`",
         "",
         "## Unresolved Thread Assessments",
@@ -906,8 +900,7 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
             "   - Validation:",
             "",
             "Draft top-level responses:",
-            "1. <exact target URL or None>",
-            "   - Draft response:",
+            "1. None unless the user explicitly requested non-inline PR comments.",
             "",
             "Write categories after approval:",
             "- <exact category>",
