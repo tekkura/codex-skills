@@ -70,6 +70,18 @@ Default workflow:
 
 Ask for the base branch when the current branch is not a sensible base or multiple plausible bases exist.
 
+## Shared Helper
+
+Use the bundled helper for repeatable worktree preparation when another skill or script needs a linked worktree:
+
+```bash
+python3 <multi-agent-worktrees-skill-dir>/scripts/prepare_worktree.py --worktree <path> --commit <sha-or-ref> --task <task-name> [--mode detached|branch --branch <branch>]
+```
+
+The helper must be run from the source repository. It creates or reuses a Git linked worktree from that repository; it does not clone, add remotes, rewrite remotes, fetch, prune, push, or edit tracked files. The target commit must already exist in the source repository object database. Callers that need remote objects must fetch them explicitly before invoking the helper.
+
+Use `--mode detached` for read-only review checkouts at an exact commit. Use `--mode branch --branch <branch>` only when the task requires a writable task branch.
+
 ## Safety
 
 - Do not use destructive Git commands unless the user explicitly requested or approved them.

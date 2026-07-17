@@ -7,10 +7,10 @@ Use these patterns only through `gh`. `gh api` is the expected path for PR threa
 Run the bundled canonical helper by absolute path so it is never confused with target-repo files:
 
 ```bash
-python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py "$PR_URL"
+python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "$PR_URL"
 ```
 
-The helper uses the current `gh` authentication, creates or reuses the isolated PR worktree, fetches the exact base/head SHAs, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a compact approval packet plus verbose debugging reports. It performs local checkout/artifact writes only; it does not run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
+Run this helper from the target repository checkout. It uses the current `gh` authentication, verifies the checkout has an existing remote for the PR repository, ensures the exact base/head commit objects are available, creates or reuses a linked PR worktree through `multi-agent-worktrees/scripts/prepare_worktree.py`, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a compact approval packet plus verbose debugging reports. If commit objects are missing, it may perform one targeted fetch from the matching remote; it does not clone, prune, add remotes, rewrite remote URLs, run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
 
 Read these first:
 

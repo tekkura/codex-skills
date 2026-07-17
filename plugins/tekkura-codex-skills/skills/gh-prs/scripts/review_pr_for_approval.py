@@ -27,6 +27,8 @@ PR_URL_RE = re.compile(
 )
 DEFAULT_CODEX_MODEL = "gpt-5.5"
 SCRIPT_DIR = Path(__file__).resolve().parent
+SKILLS_DIR = SCRIPT_DIR.parent.parent
+PREPARE_WORKTREE = SKILLS_DIR / "multi-agent-worktrees" / "scripts" / "prepare_worktree.py"
 
 
 class ReportError(RuntimeError):
@@ -154,18 +156,6 @@ def fetch_context(pr_url: str, out_dir: Path) -> dict[str, Any]:
     }
 
 
-def remote_url(owner: str, repo: str) -> str:
-    return f"https://github.com/{owner}/{repo}.git"
-
-
-def ensure_repo_cache(owner: str, repo: str, repo_dir: Path) -> None:
-    if (repo_dir / ".git").is_dir():
-        run(["git", "remote", "set-url", "origin", remote_url(owner, repo)], cwd=repo_dir)
-        return
-    repo_dir.parent.mkdir(parents=True, exist_ok=True)
-    run(["git", "clone", "--no-checkout", remote_url(owner, repo), str(repo_dir)])
-
-
 def ensure_clean_worktree(worktree: Path) -> None:
     if not worktree.exists():
         return
@@ -174,17 +164,77 @@ def ensure_clean_worktree(worktree: Path) -> None:
         raise ReportError(f"PR worktree has uncommitted changes: {worktree}")
 
 
-def fetch_pr_refs(repo_dir: Path, number: int, base_ref: str) -> None:
+def git_repo_root() -> Path:
+    return Path(run(["git", "rev-parse", "--show-toplevel"]).stdout.strip()).resolve()
+
+
+def remote_matches_owner_repo(url: str, owner: str, repo: str) -> bool:
+    normalized = url.strip()
+    patterns = (
+        rf"^https://github\.com/{re.escape(owner)}/{re.escape(repo)}(?:\.git)?/?$",
+        rf"^git@github\.com:{re.escape(owner)}/{re.escape(repo)}(?:\.git)?$",
+        rf"^ssh://git@github\.com/{re.escape(owner)}/{re.escape(repo)}(?:\.git)?/?$",
+    )
+    return any(re.match(pattern, normalized) for pattern in patterns)
+
+
+def matching_remote(repo_root: Path, owner: str, repo: str) -> str:
+    remotes = run(["git", "remote"], cwd=repo_root).stdout.splitlines()
+    for remote in remotes:
+        urls = run(["git", "remote", "get-url", "--all", remote], cwd=repo_root, check=False)
+        if urls.returncode != 0:
+            continue
+        if any(remote_matches_owner_repo(url, owner, repo) for url in urls.stdout.splitlines()):
+            return remote
+    raise ReportError(
+        f"Current checkout is not configured for {owner}/{repo}. "
+        f"Run this helper from the target repository checkout with an existing GitHub remote."
+    )
+
+
+def commit_exists(repo_root: Path, sha: str) -> bool:
+    return run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=repo_root, check=False).returncode == 0
+
+
+def fetch_pr_refs(repo_root: Path, remote: str, number: int, base_ref: str) -> None:
     run(
         [
             "git",
             "fetch",
-            "origin",
-            f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}",
-            f"+refs/pull/{number}/head:refs/remotes/origin/pr/{number}",
+            remote,
+            f"+refs/heads/{base_ref}:refs/remotes/{remote}/{base_ref}",
+            f"+refs/pull/{number}/head:refs/remotes/{remote}/pr/{number}",
         ],
-        cwd=repo_dir,
+        cwd=repo_root,
     )
+
+
+def ensure_pr_objects(repo_root: Path, remote: str, number: int, base_ref: str, base_sha: str, head_sha: str) -> None:
+    if commit_exists(repo_root, base_sha) and commit_exists(repo_root, head_sha):
+        return
+    fetch_pr_refs(repo_root, remote, number, base_ref)
+    missing = [sha for sha in (base_sha, head_sha) if not commit_exists(repo_root, sha)]
+    if missing:
+        raise ReportError(f"PR commit objects are still missing after targeted fetch: {', '.join(missing)}")
+
+
+def prepare_linked_worktree(repo_root: Path, worktree: Path, head_sha: str, task: str) -> dict[str, Any]:
+    proc = run(
+        [
+            "python3",
+            str(PREPARE_WORKTREE),
+            "--worktree",
+            str(worktree),
+            "--commit",
+            head_sha,
+            "--task",
+            task,
+            "--mode",
+            "detached",
+        ],
+        cwd=repo_root,
+    )
+    return json.loads(proc.stdout)
 
 
 def ensure_pr_worktree(
@@ -194,10 +244,11 @@ def ensure_pr_worktree(
     pr: dict[str, Any],
     state_dir: Path,
     explicit_root: str | None,
+    repo_root: Path,
+    remote: str,
 ) -> dict[str, Any]:
-    repo_dir = state_dir / "repo"
     worktree = Path(explicit_root).expanduser().resolve() if explicit_root else state_dir / "worktree"
-    branch = f"codex-pr-review/{owner}-{repo}-pr-{number}"
+    task = f"gh-prs/{owner}-{repo}-pr-{number}"
     base_sha = str(((pr.get("base") or {}).get("sha") or "")).strip()
     head_sha = str(((pr.get("head") or {}).get("sha") or "")).strip()
     base_ref = str(((pr.get("base") or {}).get("ref") or "")).strip()
@@ -206,26 +257,22 @@ def ensure_pr_worktree(
     if not base_ref:
         raise ReportError("PR base ref is missing from GitHub payload")
 
-    ensure_repo_cache(owner, repo, repo_dir)
-    fetch_pr_refs(repo_dir, number, base_ref)
-
-    if worktree.exists():
-        ensure_clean_worktree(worktree)
-    else:
-        worktree.parent.mkdir(parents=True, exist_ok=True)
-        run(["git", "worktree", "add", "-B", branch, str(worktree), head_sha], cwd=repo_dir)
-
+    ensure_pr_objects(repo_root, remote, number, base_ref, base_sha, head_sha)
+    prepared = prepare_linked_worktree(repo_root, worktree, head_sha, task)
     ensure_clean_worktree(worktree)
-    fetch_pr_refs(repo_dir, number, base_ref)
-    run(["git", "switch", "-C", branch, head_sha], cwd=worktree)
     current_head = run(["git", "rev-parse", "HEAD"], cwd=worktree).stdout.strip()
     if current_head != head_sha:
         raise ReportError(f"Worktree HEAD mismatch: expected {head_sha}, got {current_head}")
 
     return {
-        "repo_dir": str(repo_dir),
+        "source_repo": str(repo_root),
+        "remote": remote,
         "worktree": str(worktree),
-        "branch": branch,
+        "branch": prepared.get("branch") or "",
+        "checkout_mode": prepared.get("mode") or "detached",
+        "task": task,
+        "worktree_lock_paths": prepared.get("lock_paths") or [],
+        "worktree_locks_released": prepared.get("lock_released"),
         "base_ref": base_ref,
         "base_sha": base_sha,
         "head_sha": head_sha,
@@ -701,7 +748,8 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
         f"- PR: {report['pr_url']}",
         f"- Title: {report.get('pr_title') or '(unknown)'}",
         f"- Worktree: `{report['worktree']['worktree']}`",
-        f"- Branch: `{report['worktree']['branch']}`",
+        f"- Checkout mode: `{report['worktree'].get('checkout_mode') or 'detached'}`",
+        f"- Branch: `{report['worktree'].get('branch') or '(detached)'}`",
         f"- Base: `{report.get('base_ref')}` `{report['worktree']['base_sha']}`",
         f"- Head: `{report.get('head_ref')}` `{report['worktree']['head_sha']}`",
         f"- Diff verified: `{report['diff_verification']['ok']}`",
@@ -859,9 +907,11 @@ def main() -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
         lock_path = out_dir / "session.lock"
         lock_fd = acquire_lock(lock_path)
+        repo_root = git_repo_root()
+        remote = matching_remote(repo_root, owner, repo)
 
         context = fetch_context(args.pr_url, out_dir)
-        worktree_state = ensure_pr_worktree(owner, repo, number, context["pr"], out_dir, args.worktree_root)
+        worktree_state = ensure_pr_worktree(owner, repo, number, context["pr"], out_dir, args.worktree_root, repo_root, remote)
         worktree = Path(worktree_state["worktree"])
         diff_verification = verify_diff(
             worktree,
@@ -919,7 +969,8 @@ def main() -> int:
                     "review_report_md": str(out_dir / "review_report.md"),
                     "worktree_state": str(worktree_state_path),
                     "worktree": worktree_state["worktree"],
-                    "branch": worktree_state["branch"],
+                    "branch": worktree_state.get("branch") or "",
+                    "checkout_mode": worktree_state.get("checkout_mode") or "detached",
                     "current_session_review_prompt": current_session_review["prompt_file"],
                 },
                 indent=2,
