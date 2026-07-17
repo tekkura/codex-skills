@@ -34,11 +34,11 @@ When given a PR URL or asked to process review feedback, skip the generic discov
 python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py "<pr-url>"
 ```
 
-Read `review_report.md` first, then use `review_report.json` only for targeted field extraction. Do not pretty-print or dump the entire JSON report with commands such as `jq '.'` or `python3 -m json.tool`; extract only the fields needed for the approval prompt. The report files contain normalized PR metadata, PR worktree state, diff verification, unresolved-thread assessments, a workflow-equivalent review prompt for the current Codex session, proposed commit grouping, draft responses, check state, and exact write categories that require later approval. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the normalized report. Use raw artifacts only when the report is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
+Read `approval_packet.md` first, then run `print_approval_packet.py` on `approval_packet.json` for the structured details needed in the approval prompt. The printer emits PR state, unresolved thread comments, current/base excerpts, draft inline replies, proposed commits, actionable top-level responses, non-actionable top-level targets, check state, and exact write categories. Use `approval_packet.json` only for targeted field extraction when the printer lacks a specific field; do not use ad hoc Python snippets, repeated `jq`, `jq '.'`, `python3 -m json.tool`, or raw JSON dumps for normal approval parsing. Keep `review_report.md` and `review_report.json` as verbose debugging artifacts. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the packet. Use raw artifacts only when the packet is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
 
 If the helper reports a sandbox, network, or permission failure while fetching GitHub data or preparing the PR worktree, retry the same helper command once with escalated execution. The helper must not invoke a nested `codex review` command. If escalation is rejected for GitHub data access, stop and ask the user to approve that GitHub fetch/worktree preparation. Do not continue with a manual or ad hoc fallback such as `gh pr diff`, raw `gh api` file reads, repeated `jq` parsing, browser/API alternatives, a separate `codex review` command, or a stale-base review.
 
-Before asking for approval, read the generated current-session review prompt and replace any report field that says agent assessment is required by inspecting the exact reported PR worktree. The approval prompt must contain concrete current-code assessments, current-session review findings, and proposed fixes or rationales, not helper placeholders.
+Before asking for approval, read the generated current-session review prompt and replace any packet field that says agent assessment is required by inspecting the exact reported PR worktree. Prefer packet-provided excerpts over shell pipelines. Avoid command chains, inline Python one-liners, custom JSON parsing snippets, and repeated `git status` unless debugging a concrete inconsistency; if checking repository state, label the directory as either the PR worktree or the main checkout. The approval prompt must contain concrete current-code assessments, current-session review findings, and proposed fixes or rationales, not helper placeholders.
 
 ## Default Meaning Of Review
 
@@ -47,7 +47,7 @@ When the user says `review <PR URL>`, `review PR #N`, `review the PR again`, `th
 Default workflow:
 
 1. Run `scripts/review_pr_for_approval.py` for the PR URL.
-2. Read `review_report.md` and `review_report.json`.
+2. Read `approval_packet.md`, run `scripts/print_approval_packet.py` on `approval_packet.json`, and read `approval_packet.json` only for targeted fields.
 3. Produce the approval response from the report contract below.
 4. Stop before edits and GitHub writes; ask for approval or discuss which proposed fixes to make.
 5. After approval, make the approved changes.
@@ -169,15 +169,16 @@ Default to the full existing-PR review workflow when the user asks to review a P
 Workflow:
 
 1. Build complete PR review context with `scripts/review_pr_for_approval.py`.
-   - Read `review_report.md` first for orientation.
-   - Read `review_report.json` for structured unresolved-thread assessments, local-review findings, proposed commits, response drafts, check groups, and write categories.
-   - Avoid repeated ad hoc `jq` parsing of raw artifacts unless the report lacks a needed detail.
+   - Read `approval_packet.md` first for orientation.
+   - Run `scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json` for the structured details needed in the approval prompt.
+   - Read `approval_packet.json` for targeted fields only when the printer lacks a specific field; avoid repeated ad hoc `jq` or Python parsing.
+   - Use verbose report or raw context artifacts only when the packet lacks a needed detail or appears inconsistent.
 2. Read target-repo review policy before deciding how to act:
    - Prefer `docs/codex-review-policy.md` when present.
    - Fall back to `AGENTS.md` only if the policy file is absent.
    - Use the PR milestone description as the only milestone-scoped review context.
    - Do not read local milestone, migration, or implementation-plan docs as PR requirements.
-3. Identify actionable items from `review_report.json` fields: `thread_assessments`, `current_session_review`, `proposed_commits`, `draft_top_level_responses`, and `write_categories_after_approval`.
+3. Identify actionable items from `approval_packet.json` fields: `unresolved_thread_assessments`, `current_session_review`, `proposed_commits`, `draft_top_level_responses`, `non_actionable_top_level_targets`, and `write_categories_after_approval`.
 4. Summarize all findings and proposed fixes according to the approval response contract, then wait for user approval before editing or writing to GitHub.
 6. After approval, determine whether each item needs a repo diff or GitHub-side change.
 7. Apply the response path below, then re-fetch context and inspect `reviewDecision`, unresolved threads, required checks, and head SHA.

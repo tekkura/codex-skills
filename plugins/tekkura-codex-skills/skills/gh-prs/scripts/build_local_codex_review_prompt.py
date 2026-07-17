@@ -67,10 +67,14 @@ def build_prompt(args: argparse.Namespace) -> str:
             "PR description (from GitHub):",
             read_text(pr_body_path).rstrip(),
             "",
-            "Review only the PR changes using:",
-            f"git diff {args.base}...{args.head}",
+            "Review only PR changes between these verified endpoints:",
+            f"- Base/head diff range: `git diff {args.base}...{args.head}`",
+            "- Prefer the approval packet, changed-file list, and direct file reads in the prepared worktree; run a full git diff only when the packet and file reads are insufficient for a specific question.",
             "",
-            "For any inline comment, first find the exact line number with: nl -ba <file>.",
+            "Local current-session execution override:",
+            "- The approval packet already contains current/base excerpts for unresolved comments.",
+            "- This local override supersedes earlier prompt text that suggests `nl -ba`, shell pipelines, command chains, or inline Python snippets for line lookup.",
+            "- Prefer packet excerpts and direct file reads. If an exact line is still missing, inspect the file directly from the prepared worktree without shell pipelines.",
             "",
         ]
     )

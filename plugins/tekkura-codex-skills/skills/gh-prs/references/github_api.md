@@ -10,14 +10,22 @@ Run the bundled canonical helper by absolute path so it is never confused with t
 python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/review_pr_for_approval.py "$PR_URL"
 ```
 
-The helper uses the current `gh` authentication, creates or reuses the isolated PR worktree, fetches the exact base/head SHAs, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a decision-ready approval report. It performs local checkout/artifact writes only; it does not run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
+The helper uses the current `gh` authentication, creates or reuses the isolated PR worktree, fetches the exact base/head SHAs, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a compact approval packet plus verbose debugging reports. It performs local checkout/artifact writes only; it does not run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
 
 Read these first:
 
-- `review_report.md`: human-readable PR state, worktree state, unresolved-thread assessments, current-session review prompt path, proposed commit groups, draft responses, check groups, and write categories that require later approval.
-- `review_report.json`: structured report fields for automation.
+- `approval_packet.md`: concise PR state, unresolved-thread excerpts, current-session review prompt path, proposed commit groups, actionable top-level responses, non-actionable targets, check groups, and write categories that require later approval.
+- `approval_packet.json`: compact structured fields for automation and final response generation.
 
-Use raw files under the helper's context artifacts, such as `review_threads.json`, `review_comments.json`, and `reviews.json`, only when the report is ambiguous or an exact field is missing.
+Use the packet printer instead of repeated `jq` calls, ad hoc Python JSON parsing, or raw packet dumps. It prints the normal approval-prompt details, including unresolved-thread comments, current/base excerpts, draft inline replies, proposed commit validation, actionable top-level responses, and skipped non-actionable targets:
+
+```bash
+python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json
+```
+
+Use `review_report.md` and `review_report.json` only as verbose debugging artifacts.
+
+Use raw files under the helper's context artifacts, such as `review_threads.json`, `review_comments.json`, and `reviews.json`, only when the packet is ambiguous or an exact field is missing.
 
 If it fails due to auth or token scope, stop and tell the user to exit the session, source the correct project fine-grained token, and resume.
 

@@ -265,16 +265,31 @@ def verify_diff(worktree: Path, base_sha: str, head_sha: str, fetched_diff: str)
     }
 
 
+def line_excerpt_from_text(text: str, line: int | None, radius: int = 4) -> list[str]:
+    if not line:
+        return []
+    lines = text.splitlines()
+    start = max(1, line - radius)
+    end = min(len(lines), line + radius)
+    return [f"{number}: {lines[number - 1]}" for number in range(start, end + 1)]
+
+
 def current_line_excerpt(worktree: Path, path: str | None, line: int | None, radius: int = 4) -> list[str]:
     if not path or not line:
         return []
     file_path = worktree / path
     if not file_path.is_file():
         return []
-    lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    start = max(1, line - radius)
-    end = min(len(lines), line + radius)
-    return [f"{number}: {lines[number - 1]}" for number in range(start, end + 1)]
+    return line_excerpt_from_text(file_path.read_text(encoding="utf-8", errors="replace"), line, radius)
+
+
+def revision_line_excerpt(worktree: Path, rev: str, path: str | None, line: int | None, radius: int = 4) -> list[str]:
+    if not rev or not path or not line:
+        return []
+    proc = run(["git", "show", f"{rev}:{path}"], cwd=worktree, check=False)
+    if proc.returncode != 0:
+        return []
+    return line_excerpt_from_text(proc.stdout, line, radius)
 
 
 def workflow_value(workflow_text: str, key: str) -> str | None:
@@ -420,6 +435,34 @@ def thread_comment_index(review_threads: list[Any]) -> dict[str, list[dict[str, 
     return indexed
 
 
+def trigger_only_body(body: str) -> bool:
+    normalized = re.sub(r"\s+", " ", body).strip().lower()
+    return not normalized or normalized in {"#codex-review", "/codex-review"}
+
+
+def split_top_level_responses(summary: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    actionable: list[dict[str, Any]] = []
+    non_actionable: list[dict[str, Any]] = []
+    for item in summary.get("review_summary_items") or []:
+        body = str(item.get("body") or "")
+        response = {
+            "source_url": item.get("html_url"),
+            "source": item.get("source"),
+            "body": f"Planned response after approval: addressed in <Change commit>. {compact_text(body, 240)}",
+        }
+        if trigger_only_body(body):
+            non_actionable.append(
+                {
+                    "source_url": item.get("html_url"),
+                    "source": item.get("source"),
+                    "reason": "empty or trigger-only body",
+                }
+            )
+            continue
+        actionable.append(response)
+    return actionable, non_actionable
+
+
 def build_report(
     pr_url: str,
     owner: str,
@@ -435,23 +478,27 @@ def build_report(
     pr = context["pr"]
     worktree = Path(worktree_state["worktree"])
     comments_by_thread = thread_comment_index(context.get("review_threads") or [])
+    top_level_responses, non_actionable_top_level_targets = split_top_level_responses(summary)
     thread_assessments = []
     for index, thread in enumerate(summary.get("unresolved_threads") or [], start=1):
         classification = classify_thread(thread)
         change_label = f"Change {index}"
         path = thread.get("path")
         line = thread.get("line")
+        original_line = thread.get("original_line")
         thread_assessments.append(
             {
                 "classification": classification,
                 "comment_url": thread.get("url"),
                 "file": path,
                 "line": line,
+                "original_line": original_line,
                 "thread_id": thread.get("thread_id"),
                 "comment_id": thread.get("comment_id"),
                 "review_comment": thread.get("body"),
                 "thread_comments": comments_by_thread.get(str(thread.get("thread_id") or ""), []),
                 "current_line_excerpt": current_line_excerpt(worktree, path, line),
+                "base_line_excerpt": revision_line_excerpt(worktree, worktree_state["base_sha"], path, original_line or line),
                 "current_code_assessment": "Agent must inspect the exact PR worktree and replace this with a concrete assessment before asking for approval.",
                 "proposed_fix_or_rationale": "Agent must replace this with a concrete fix, already-fixed rationale, dispute rationale, or follow-up plan before asking for approval.",
                 "planned_commit": change_label,
@@ -477,7 +524,7 @@ def build_report(
         write_categories.extend(["repo file edits", "git commits", "git push to approved branch"])
     if any(item["classification"] in ("valid-unfixed", "needs-follow-up") for item in thread_assessments):
         write_categories.append("inline review-thread #codex-reply comments")
-    if summary.get("review_summary_items"):
+    if top_level_responses:
         write_categories.append("top-level PR comments for review-summary findings")
     if summary.get("checks", {}).get("counts", {}).get("failed") or summary.get("checks", {}).get("counts", {}).get("cancelled"):
         write_categories.append("check rerun or new push after explicit approval")
@@ -499,13 +546,8 @@ def build_report(
         "thread_assessments": thread_assessments,
         "new_current_session_review_findings": [],
         "proposed_commits": proposed_commits,
-        "draft_top_level_responses": [
-            {
-                "source_url": item.get("html_url"),
-                "body": f"Planned response after approval: addressed in <Change commit>. {str(item.get('body') or '')[:240]}",
-            }
-            for item in summary.get("review_summary_items") or []
-        ],
+        "draft_top_level_responses": top_level_responses,
+        "non_actionable_top_level_targets": non_actionable_top_level_targets,
         "review_decision": summary.get("pr", {}).get("review_decision"),
         "required_check_state": summary.get("checks"),
         "write_categories_after_approval": sorted(set(write_categories)),
@@ -522,6 +564,134 @@ def build_report(
         ],
         "raw_artifacts": context["manifest"].get("artifacts", {}),
     }
+
+
+def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
+    checks = report.get("required_check_state") or {}
+    check_counts = checks.get("counts") or {}
+    return {
+        "packet_version": 1,
+        "generated_at": report["generated_at"],
+        "pr_state": {
+            "repository": report["repository"],
+            "number": report["number"],
+            "title": report.get("pr_title"),
+            "url": report["pr_url"],
+            "base_ref": report.get("base_ref"),
+            "base_sha": report["base_sha"],
+            "head_ref": report.get("head_ref"),
+            "head_sha": report["head_sha"],
+            "review_decision": report.get("review_decision"),
+            "required_check_counts": check_counts,
+            "required_check_groups": checks.get("groups") or {},
+        },
+        "worktree": report["worktree"],
+        "changed_files": report["diff_verification"].get("local_files") or [],
+        "diff_verified": report["diff_verification"].get("ok"),
+        "current_session_review": report["current_session_review"],
+        "unresolved_thread_assessments": [
+            {
+                "classification": item.get("classification"),
+                "comment_url": item.get("comment_url"),
+                "file": item.get("file"),
+                "line": item.get("line"),
+                "original_line": item.get("original_line"),
+                "thread_id": item.get("thread_id"),
+                "comment_id": item.get("comment_id"),
+                "review_comment": item.get("review_comment"),
+                "thread_comments": item.get("thread_comments") or [],
+                "current_line_excerpt": item.get("current_line_excerpt") or [],
+                "base_line_excerpt": item.get("base_line_excerpt") or [],
+                "current_code_assessment": item.get("current_code_assessment"),
+                "proposed_fix_or_rationale": item.get("proposed_fix_or_rationale"),
+                "planned_commit": item.get("planned_commit"),
+                "draft_in_thread_response": item.get("draft_in_thread_response"),
+            }
+            for item in report.get("thread_assessments") or []
+        ],
+        "new_current_session_review_findings": report.get("new_current_session_review_findings") or [],
+        "proposed_commits": report.get("proposed_commits") or [],
+        "draft_top_level_responses": report.get("draft_top_level_responses") or [],
+        "non_actionable_top_level_targets": report.get("non_actionable_top_level_targets") or [],
+        "write_categories_after_approval": report.get("write_categories_after_approval") or [],
+        "approval_request": report.get("approval_request"),
+        "debug_artifacts": {
+            "review_report": "review_report.json",
+            "review_report_md": "review_report.md",
+            "raw_artifacts": report.get("raw_artifacts") or {},
+        },
+    }
+
+
+def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
+    pr = packet["pr_state"]
+    checks = pr.get("required_check_counts") or {}
+    lines = [
+        f"# PR Approval Packet: {pr['repository']} #{pr['number']}",
+        "",
+        f"- PR: {pr['url']}",
+        f"- Title: {pr.get('title') or '(unknown)'}",
+        f"- Base: `{pr.get('base_ref')}` `{pr.get('base_sha')}`",
+        f"- Head: `{pr.get('head_ref')}` `{pr.get('head_sha')}`",
+        f"- Review decision: `{pr.get('review_decision')}`",
+        f"- Checks: success={checks.get('success', 0)} failed={checks.get('failed', 0)} pending={checks.get('pending', 0)} cancelled={checks.get('cancelled', 0)} other={checks.get('other', 0)}",
+        f"- Diff verified: `{packet.get('diff_verified')}`",
+        f"- Worktree: `{packet['worktree']['worktree']}`",
+        f"- Current-session prompt: `{packet['current_session_review']['prompt_file']}`",
+        "",
+        "## Unresolved Threads",
+        "",
+    ]
+    threads = packet.get("unresolved_thread_assessments") or []
+    if threads:
+        for item in threads:
+            lines.extend(
+                [
+                    f"### {item.get('file') or '(no file)'}:{item.get('line') or '?'}",
+                    f"- Classification: `{item.get('classification')}`",
+                    f"- Comment URL: {item.get('comment_url') or '(unknown)'}",
+                    f"- Planned commit: `{item.get('planned_commit')}`",
+                    f"- Current assessment: {item.get('current_code_assessment')}",
+                    f"- Proposed fix/rationale: {item.get('proposed_fix_or_rationale')}",
+                    "- Current excerpt:",
+                    "```text",
+                    "\n".join(item.get("current_line_excerpt") or []),
+                    "```",
+                    "- Base excerpt:",
+                    "```text",
+                    "\n".join(item.get("base_line_excerpt") or []),
+                    "```",
+                    "",
+                ]
+            )
+    else:
+        lines.extend(["- None", ""])
+    lines.extend(["## Proposed Commits", ""])
+    if packet.get("proposed_commits"):
+        for commit in packet["proposed_commits"]:
+            lines.append(f"- `{commit.get('label')}`: {commit.get('purpose')}")
+    else:
+        lines.append("- None")
+    lines.extend(["", "## Actionable Top-Level Responses", ""])
+    if packet.get("draft_top_level_responses"):
+        for response in packet["draft_top_level_responses"]:
+            lines.append(f"- {response.get('source_url') or '(unknown)'}: {response.get('body') or ''}")
+    else:
+        lines.append("- None")
+    lines.extend(["", "## Non-Actionable Top-Level Targets", ""])
+    if packet.get("non_actionable_top_level_targets"):
+        for target in packet["non_actionable_top_level_targets"]:
+            lines.append(f"- {target.get('source_url') or '(unknown)'}: {target.get('reason')}")
+    else:
+        lines.append("- None")
+    lines.extend(["", "## Write Categories After Approval", ""])
+    if packet.get("write_categories_after_approval"):
+        for category in packet["write_categories_after_approval"]:
+            lines.append(f"- {category}")
+    else:
+        lines.append("- None")
+    lines.extend(["", "## Approval Request", "", packet.get("approval_request") or "", ""])
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
@@ -566,6 +736,10 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
                     "```text",
                     "\n".join(item.get("current_line_excerpt") or []),
                     "```",
+                    "- Base line excerpt:",
+                    "```text",
+                    "\n".join(item.get("base_line_excerpt") or []),
+                    "```",
                     "- Draft in-thread response:",
                     "```text",
                     item["draft_in_thread_response"],
@@ -607,6 +781,12 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
     if report["draft_top_level_responses"]:
         for response in report["draft_top_level_responses"]:
             lines.append(f"- {response.get('source_url') or '(unknown)'}: {response['body']}")
+    else:
+        lines.append("- None")
+    lines.extend(["", "## Non-Actionable Top-Level Targets", ""])
+    if report.get("non_actionable_top_level_targets"):
+        for target in report["non_actionable_top_level_targets"]:
+            lines.append(f"- {target.get('source_url') or '(unknown)'}: {target.get('reason')}")
     else:
         lines.append("- None")
     lines.extend(["", "## Required Checks", ""])
@@ -716,6 +896,9 @@ def main() -> int:
         )
         write_json(out_dir / "review_report.json", report)
         write_markdown_report(out_dir / "review_report.md", report)
+        approval_packet = build_approval_packet(report)
+        write_json(out_dir / "approval_packet.json", approval_packet)
+        write_approval_packet_md(out_dir / "approval_packet.md", approval_packet)
         worktree_state_path = out_dir / "worktree_state.json"
         write_json(
             worktree_state_path,
@@ -730,6 +913,8 @@ def main() -> int:
         print(
             json.dumps(
                 {
+                    "approval_packet": str(out_dir / "approval_packet.json"),
+                    "approval_packet_md": str(out_dir / "approval_packet.md"),
                     "review_report": str(out_dir / "review_report.json"),
                     "review_report_md": str(out_dir / "review_report.md"),
                     "worktree_state": str(worktree_state_path),
