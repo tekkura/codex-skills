@@ -28,13 +28,15 @@ Before creating or modifying a PR, determine:
 
 Do not assume the default branch is correct when the user names a target branch or issue.
 
-When given a PR URL or asked to process review feedback, skip the generic discovery commands above and build the approval review report first. Do not run `gh pr view`, `gh pr diff`, `gh api`, `git fetch`, source reads, or any other PR inspection command before this helper unless the helper itself tells you to debug a specific artifact:
+When given a PR URL or asked to process review feedback, skip the generic discovery commands above and build the approval review report first. Do not run `gh pr view`, `gh pr diff`, `gh api`, `git fetch`, `git status`, source reads, or any other PR inspection command before this helper unless the helper itself tells you to debug a specific artifact:
 
 ```bash
 python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "<pr-url>"
 ```
 
 Run the helper from the target repository checkout. It prepares its review checkout through `multi-agent-worktrees/scripts/prepare_worktree.py`, so the PR worktree is a linked worktree from the current repository, not a cloned repository cache. If the exact PR base/head objects are missing locally, the helper may perform one targeted fetch from an existing matching remote; it must not clone, prune, add remotes, or rewrite remote URLs.
+
+For existing-PR review, unrelated source-checkout dirt such as untracked cache files must not block the read-only review-preparation flow. Dirty-state enforcement applies to the prepared PR worktree. Stop for source-checkout dirt only when it prevents repository/remote detection or when the approved task will edit that source checkout.
 
 Read `approval_packet.md` first, then run `print_approval_packet.py` on `approval_packet.json` for the structured details needed in the approval prompt. The printer emits PR state, unresolved thread comments, current/base excerpts, draft inline replies, proposed commits, actionable top-level responses, non-actionable top-level targets, check state, and exact write categories. Use `approval_packet.json` only for targeted field extraction when the printer lacks a specific field; do not use ad hoc Python snippets, repeated `jq`, `jq '.'`, `python3 -m json.tool`, or raw JSON dumps for normal approval parsing. Keep `review_report.md` and `review_report.json` as verbose debugging artifacts. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the packet. Use raw artifacts only when the packet is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
 
@@ -48,8 +50,8 @@ When the user says `review <PR URL>`, `review PR #N`, `review the PR again`, `th
 
 Default workflow:
 
-1. Run `scripts/review_pr_for_approval.py` for the PR URL.
-2. Read `approval_packet.md`, run `scripts/print_approval_packet.py` on `approval_packet.json`, and read `approval_packet.json` only for targeted fields.
+1. Run `python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py` for the PR URL.
+2. Read `approval_packet.md`, run `python3 <gh-prs-skill-dir>/scripts/print_approval_packet.py` on `approval_packet.json`, and read `approval_packet.json` only for targeted fields.
 3. Produce the approval response from the report contract below.
 4. Stop before edits and GitHub writes; ask for approval or discuss which proposed fixes to make.
 5. After approval, make the approved changes.
@@ -170,9 +172,9 @@ Default to the full existing-PR review workflow when the user asks to review a P
 
 Workflow:
 
-1. Build complete PR review context with `scripts/review_pr_for_approval.py`.
+1. Build complete PR review context with `python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py`.
    - Read `approval_packet.md` first for orientation.
-   - Run `scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json` for the structured details needed in the approval prompt.
+   - Run `python3 <gh-prs-skill-dir>/scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json` for the structured details needed in the approval prompt.
    - Read `approval_packet.json` for targeted fields only when the printer lacks a specific field; avoid repeated ad hoc `jq` or Python parsing.
    - Use verbose report or raw context artifacts only when the packet lacks a needed detail or appears inconsistent.
 2. Read target-repo review policy before deciding how to act:

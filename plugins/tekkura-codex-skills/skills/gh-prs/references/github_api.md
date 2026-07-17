@@ -12,6 +12,8 @@ python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "$PR_URL"
 
 Run this helper from the target repository checkout. It uses the current `gh` authentication, verifies the checkout has an existing remote for the PR repository, ensures the exact base/head commit objects are available, creates or reuses a linked PR worktree through `multi-agent-worktrees/scripts/prepare_worktree.py`, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a compact approval packet plus verbose debugging reports. If commit objects are missing, it may perform one targeted fetch from the matching remote; it does not clone, prune, add remotes, rewrite remote URLs, run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
 
+Do not preflight this path with source-checkout `git status`. Unrelated source-checkout dirt does not block read-only PR review preparation because the helper uses a separate linked PR worktree and validates that worktree directly.
+
 Read these first:
 
 - `approval_packet.md`: concise PR state, unresolved-thread excerpts, current-session review prompt path, proposed commit groups, actionable top-level responses, non-actionable targets, check groups, and write categories that require later approval.
@@ -20,7 +22,7 @@ Read these first:
 Use the packet printer instead of repeated `jq` calls, ad hoc Python JSON parsing, or raw packet dumps. It prints the normal approval-prompt details, including unresolved-thread comments, current/base excerpts, draft inline replies, proposed commit validation, actionable top-level responses, and skipped non-actionable targets:
 
 ```bash
-python3 plugins/tekkura-codex-skills/skills/gh-prs/scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json
+python3 <gh-prs-skill-dir>/scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json
 ```
 
 Use `review_report.md` and `review_report.json` only as verbose debugging artifacts.
@@ -36,7 +38,7 @@ If it fails because GitHub fetch or worktree preparation hit sandbox, network, o
 Use the lower-level context helper only for debugging the canonical review helper:
 
 ```bash
-python3 "$HOME/.codex/skills/gh-prs/scripts/fetch_pr_context.py" "$PR_URL"
+python3 <gh-prs-skill-dir>/scripts/fetch_pr_context.py "$PR_URL"
 ```
 
 It writes PR metadata, reviews, inline comments, unresolved review threads, issue comments, diff, detected `codex-review` items, normalized review summaries, and a manifest.
