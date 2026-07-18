@@ -15,6 +15,7 @@ import difflib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -574,7 +575,7 @@ def build_report(
                 "purpose": f"Address unresolved PR review feedback for {item.get('file') or '(unknown file)'}:{item.get('line') or '?'}",
                 "files": [item["file"]] if item.get("file") else [],
                 "findings": [item["comment_url"]] if item.get("comment_url") else [],
-                "validation": ["Re-run the canonical PR review helper after edits."],
+                "validation": ["Agent must replace this with concrete lightweight validation before asking for approval."],
             }
         )
 
@@ -629,6 +630,10 @@ def build_report(
 def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
     checks = report.get("required_check_state") or {}
     check_counts = checks.get("counts") or {}
+    artifact_dir = Path(report.get("canonical_diff_path") or ".").parent
+    head_ref = report.get("head_ref") or ""
+    push_remote = (report.get("worktree") or {}).get("remote") or ""
+    push_args = ["git", "push", push_remote, f"HEAD:{head_ref}"] if push_remote and head_ref else []
     return {
         "packet_version": 1,
         "generated_at": report["generated_at"],
@@ -646,6 +651,15 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
             "required_check_groups": checks.get("groups") or {},
         },
         "worktree": report["worktree"],
+        "post_approval": {
+            "artifact_dir": str(artifact_dir),
+            "reply_body_dir": str(artifact_dir / "replies"),
+            "push_remote": push_remote,
+            "head_ref": head_ref,
+            "push_refspec": f"HEAD:{head_ref}" if head_ref else "",
+            "push_args": push_args,
+            "push_command": shlex.join(push_args) if push_args else "",
+        },
         "changed_files": report["diff_verification"].get("local_files") or [],
         "canonical_diff_path": report.get("canonical_diff_path"),
         "diff_verified": report["diff_verification"].get("ok"),
@@ -700,6 +714,9 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
         f"- Canonical diff: `{packet.get('canonical_diff_path')}`",
         f"- Changed files: {', '.join(packet.get('changed_files') or []) or 'none'}",
         f"- Worktree: `{packet['worktree']['worktree']}`",
+        f"- Artifact dir: `{packet.get('post_approval', {}).get('artifact_dir')}`",
+        f"- Reply body dir: `{packet.get('post_approval', {}).get('reply_body_dir')}`",
+        f"- Push command: `{packet.get('post_approval', {}).get('push_command')}`",
         f"- Current-session prompt: `{packet['current_session_review']['prompt_file']}`",
         "",
         "## Unresolved Threads",
@@ -967,6 +984,7 @@ def main() -> int:
         write_json(out_dir / "review_report.json", report)
         write_markdown_report(out_dir / "review_report.md", report)
         approval_packet = build_approval_packet(report)
+        Path(approval_packet["post_approval"]["reply_body_dir"]).mkdir(parents=True, exist_ok=True)
         write_json(out_dir / "approval_packet.json", approval_packet)
         write_approval_packet_md(out_dir / "approval_packet.md", approval_packet)
         worktree_state_path = out_dir / "worktree_state.json"

@@ -71,6 +71,10 @@ def main() -> int:
     changed_files = packet.get("changed_files") or []
     print(f"Changed files: {', '.join(str(file) for file in changed_files) if changed_files else 'none'}")
     print(f"Worktree: {packet['worktree']['worktree']}")
+    post_approval = packet.get("post_approval") or {}
+    print(f"Artifact dir: {post_approval.get('artifact_dir')}")
+    print(f"Reply body dir: {post_approval.get('reply_body_dir')}")
+    print(f"Push command: {post_approval.get('push_command')}")
     print(f"Current-session prompt: {packet['current_session_review']['prompt_file']}")
 
     print_section("Unresolved Threads")
