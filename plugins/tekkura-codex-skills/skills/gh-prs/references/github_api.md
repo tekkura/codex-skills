@@ -100,7 +100,7 @@ Reference the fixing commit hash in the `#codex-reply`.
 For Python syntax validation, avoid creating local bytecode caches:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile <path>
+PYTHONPYCACHEPREFIX=/tmp/codex-pycache python3 -m py_compile <path>
 ```
 
 After one scoped edit in a clean checkout, avoid repeated `git diff` and `git status` checks. Run the agreed validation, commit the known changed files, push the PR head branch, and report the result. Use Git state commands only at the end or when debugging a concrete inconsistency.
@@ -146,7 +146,15 @@ Do not post top-level PR comments for review-summary findings by default. Treat 
 
 For initial pre-approval review, use `approval_packet.json` and `approval_packet.md`; do not run live `gh pr checks` or `gh pr view` to rediscover fields already in the packet. The packet contains base/head SHAs, review decision, unresolved threads, and required check groups/counts.
 
-After approved fixes or review-thread replies, report the pushed commit/replies and stop unless the user explicitly asks for live check inspection. If live inspection is requested, use:
+After approved fixes or review-thread replies, report the pushed commit/replies and stop. Prompt the user to choose `check again` or `cleanup`.
+
+For `check again`, re-run the canonical helper from the target repository checkout for the same PR URL:
+
+```bash
+python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "$PR_URL"
+```
+
+If the user explicitly asks for live check inspection instead of a full helper refresh, use:
 
 ```bash
 gh pr view "$NUMBER" \
@@ -173,6 +181,16 @@ gh run rerun "$RUN_ID" --repo "$OWNER/$REPO"
 ```
 
 If rerun is unavailable or does not create the required `pull_request_target` contexts, ask before using a no-op commit, amend, or other new push to trigger fresh required checks.
+
+## Clean up review artifacts
+
+Use the bundled cleanup helper, not raw `rm`, for helper-created review directories. It validates the path shape, refuses dirty worktrees, removes the linked worktree with `git worktree remove`, then removes the remaining review packet/artifact directory:
+
+```bash
+python3 <gh-prs-skill-dir>/scripts/cleanup_review_artifacts.py tmp/gh-prs/<owner>-<repo>-pr-<number>
+```
+
+If cleanup reports a dirty worktree, stop and show the dirty-path summary. Do not force-remove or delete the review directory unless the user explicitly asks to discard those changes.
 
 ## Update the PR description
 

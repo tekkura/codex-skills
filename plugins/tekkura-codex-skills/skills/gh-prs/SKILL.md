@@ -34,6 +34,8 @@ When given a PR URL or asked to process review feedback, skip the generic discov
 python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "<pr-url>"
 ```
 
+When the user asks to `check again` after a completed PR review workflow, re-run the same helper for the same PR URL and produce a refreshed review/approval report. When the user asks to `cleanup` after a completed PR review workflow, remove the helper-created review artifacts with `cleanup_review_artifacts.py`; do not re-run review first unless the user asks.
+
 Run the helper from the target repository checkout. It prepares its review checkout through `multi-agent-worktrees/scripts/prepare_worktree.py`, so the PR worktree is a linked worktree from the current repository, not a cloned repository cache. If the exact PR base/head objects are missing locally, the helper may perform one targeted fetch from an existing matching remote; it must not clone, prune, add remotes, or rewrite remote URLs.
 
 For existing-PR review, unrelated source-checkout dirt such as untracked cache files must not block the read-only review-preparation flow. Dirty-state enforcement applies to the prepared PR worktree. Stop for source-checkout dirt only when it prevents repository/remote detection or when the approved task will edit that source checkout.
@@ -59,6 +61,7 @@ Default workflow:
 7. Push to the PR head branch.
 8. For every unresolved inline review thread in the approval packet, reply in-thread with the approved response. Use `#codex-reply` and `Fixed in <commit>` for code fixes or already-fixed code threads.
 9. Report posted replies, the pushed commit, and any remaining checks or review state that still require a later workflow/user pass.
+10. End by offering the next actions `check again` or `cleanup`. `check again` re-runs the review helper for the same PR. `cleanup` removes the helper-created worktree and artifacts with `cleanup_review_artifacts.py`.
 
 If the report and current-session review find no unresolved valid review issues, stop and say the PR looks good to merge, subject to required checks and repository policy.
 
@@ -185,13 +188,14 @@ Workflow:
 4. Summarize all findings and proposed fixes according to the approval response contract, then wait for user approval before editing or writing to GitHub.
 6. After approval, determine whether each item needs a repo diff or GitHub-side change.
 7. Apply the response path below. Do not wait for `codex-reply`, do not resolve threads, and do not re-run `review_pr_for_approval.py` just to wait for asynchronous workflow state. A later full review run can consume the updated PR/thread/check state.
+8. End the workflow by prompting the user to either `check again` or `cleanup`. Do not perform either action until the user selects it.
 
 When repo changes are needed, commit directly to the PR head branch:
 
 - Prefer a clean checkout that is already on the PR head branch.
 - If the current checkout is on the PR head branch but dirty, stop and tell the user to commit or clean it before proceeding.
 - If the PR head branch is checked out in another worktree and cannot be checked out here, stop and ask the user which checkout to use. Do not create another branch.
-- If validation uses Python bytecode compilation, run it with `PYTHONDONTWRITEBYTECODE=1` so no `__pycache__` cleanup is needed.
+- If validation uses Python bytecode compilation, set `PYTHONPYCACHEPREFIX=/tmp/codex-pycache` so no repo-local `__pycache__` cleanup is needed.
 - After one scoped edit in a prepared clean checkout, do not run repeated `git diff` or `git status` checks. Run the agreed validation, commit the known changed files, push the PR head branch, and report the result. Use Git state commands only at the end or when debugging a concrete inconsistency.
 - Reference the fixing commit hash in each response.
 
@@ -209,6 +213,14 @@ Fixed in <commit-hash>
 ```
 
 - Do not wait for `codex-reply` workflow verdicts and do not resolve threads in this skill. Post the approved replies and stop. A later full PR review run is responsible for consuming any workflow verdicts or changed thread state.
+
+### Check Again Or Cleanup
+
+- After approved commits are pushed and approved inline replies are posted, stop the active workflow and ask the user whether to `check again` or `cleanup`.
+- For `check again`, run `python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "<same-pr-url>"` from the target repository checkout and produce the normal refreshed review/approval report.
+- For `cleanup`, run `python3 <gh-prs-skill-dir>/scripts/cleanup_review_artifacts.py tmp/gh-prs/<owner>-<repo>-pr-<number>` from the target repository checkout.
+- Cleanup must use the helper script so the linked worktree is removed with `git worktree remove` before artifact files are deleted.
+- If cleanup reports a dirty review worktree, stop and show the dirty-path summary. Do not force-remove the worktree unless the user explicitly asks to discard those changes.
 
 ### GitHub-Side Fixes
 
