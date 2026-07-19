@@ -206,17 +206,12 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
     last = comments[-1] if comments else {}
     first = comments[0] if comments else {}
     last_verdict = None
-    reply_count = 0
-    latest_reply = None
     normalized_comments = []
     for comment in comments:
         body = comment.get("body") or ""
         verdict = verdict_from_body(body)
         if verdict:
             last_verdict = verdict
-        if is_codex_reply(body):
-            reply_count += 1
-            latest_reply = comment
         normalized_comments.append(
             {
                 "id": comment.get("databaseId"),
@@ -241,8 +236,6 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
             action = "resolve_thread"
         elif last_verdict in ("DISAGREE", "NEEDS_INFO"):
             action = "needs_followup_fix"
-        elif latest_reply is not None:
-            action = "awaiting_verdict"
         elif is_codex_review_item({"user": {"login": author}, "body": first.get("body") or ""}):
             action = "needs_codex_reply"
         else:
@@ -260,8 +253,6 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
         "original_line": first.get("originalLine") or last.get("originalLine"),
         "url": first.get("url") or last.get("url"),
         "comments": normalized_comments,
-        "reply_count": reply_count,
-        "latest_codex_reply_id": latest_reply.get("databaseId") if latest_reply else None,
         "codex_verdict": last_verdict,
         "suggested_action": action,
     }

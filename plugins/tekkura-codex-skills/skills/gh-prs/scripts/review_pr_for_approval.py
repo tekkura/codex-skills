@@ -733,6 +733,7 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
                     f"- Planned commit: `{item.get('planned_commit')}`",
                     f"- Current assessment: {item.get('current_code_assessment')}",
                     f"- Proposed fix/rationale: {item.get('proposed_fix_or_rationale')}",
+                    f"- Draft inline response: {item.get('draft_in_thread_response')}",
                     "- Current excerpt:",
                     "```text",
                     "\n".join(item.get("current_line_excerpt") or []),

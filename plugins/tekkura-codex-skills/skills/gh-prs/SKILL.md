@@ -82,6 +82,8 @@ For a fresh existing-PR review, the user-facing response must be decision-ready 
 
 No file edits, commits, pushes, comments, thread resolutions, PR metadata writes, merges, closes, or check reruns may occur before that approval. If no valid unresolved or new issues exist, report that the PR looks mergeable, subject to remaining checks and review state.
 
+Every unresolved inline review thread listed in the packet must have a draft inline response in the approval prompt. Prior comments on the thread do not change this rule; unresolved status alone determines whether a response is needed.
+
 Use this exact final-response shape for the approval prompt. Do not compress it into a normal review summary. Do not omit a section; write `None` when a section has no items.
 
 ```text
@@ -205,7 +207,7 @@ When repo changes are needed, commit directly to the PR head branch:
 ### Inline Review Threads
 
 - Reply in-thread using `python3 <gh-prs-skill-dir>/scripts/post_review_reply.py`, not handwritten `gh api` calls and not normal PR comments.
-- Every unresolved inline review thread listed in the approval packet must receive the approved in-thread response after approval, even when a previous `#codex-reply` exists and no verdict has appeared.
+- Every unresolved inline review thread listed in the approval packet must receive the approved in-thread response after approval, regardless of prior comments on that thread.
 - Write reply body files under `approval_packet.post_approval.reply_body_dir`, not global `/tmp`, so cleanup removes them with the other review artifacts.
 - Do not run `post_review_reply.py --help` during normal workflow; the required arguments are documented here and in the packet.
 - Code-fix replies must start exactly:
