@@ -121,7 +121,7 @@ python3 <gh-prs-skill-dir>/scripts/post_review_reply.py \
 
 Write reply body files under `approval_packet.post_approval.reply_body_dir`, not global `/tmp`, so `cleanup` removes them with the other helper artifacts. Do not run `post_review_reply.py --help` in normal workflow.
 
-Every unresolved inline review thread in the approval packet needs an approved in-thread response, regardless of prior comments already present on the thread. Do not use prior `#codex-reply` comments as a reason to produce `Draft inline response: None`.
+Every unresolved inline review thread in the approval packet needs an approved in-thread response, regardless of prior comments already present on the thread. Do not use prior `#codex-reply` comments or `Proposed commits: None` as a reason to produce `Draft inline response: None`.
 
 Use this for `#codex-reply` responses tied to inline review comments. For code fixes, the body must start with:
 

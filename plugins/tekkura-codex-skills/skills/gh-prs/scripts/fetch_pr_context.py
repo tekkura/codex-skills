@@ -179,17 +179,6 @@ def short_text(text: str, limit: int = 240) -> str:
     return collapsed[: limit - 1].rstrip() + "..."
 
 
-def verdict_from_body(body: str) -> str | None:
-    match = re.search(
-        r"Codex follow-up verdict:\s*\*\*(AGREE|DISAGREE|NEEDS_INFO)\*\*",
-        body,
-        flags=re.IGNORECASE,
-    )
-    if match:
-        return match.group(1).upper()
-    return None
-
-
 def is_codex_reply(body: str) -> bool:
     return body.lstrip().lower().startswith("#codex-reply")
 
@@ -205,13 +194,9 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
     comments = ((thread.get("comments") or {}).get("nodes") or [])
     last = comments[-1] if comments else {}
     first = comments[0] if comments else {}
-    last_verdict = None
     normalized_comments = []
     for comment in comments:
         body = comment.get("body") or ""
-        verdict = verdict_from_body(body)
-        if verdict:
-            last_verdict = verdict
         normalized_comments.append(
             {
                 "id": comment.get("databaseId"),
@@ -224,22 +209,11 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
                 "original_line": comment.get("originalLine"),
                 "url": comment.get("url"),
                 "codex_reply": is_codex_reply(body),
-                "codex_verdict": verdict,
             }
         )
     author = author_login(first)
     path = first.get("path") or last.get("path") or ""
     line = first.get("line") or first.get("originalLine") or last.get("line") or last.get("originalLine")
-    action = "none"
-    if not bool(thread.get("isResolved")):
-        if last_verdict == "AGREE":
-            action = "resolve_thread"
-        elif last_verdict in ("DISAGREE", "NEEDS_INFO"):
-            action = "needs_followup_fix"
-        elif is_codex_review_item({"user": {"login": author}, "body": first.get("body") or ""}):
-            action = "needs_codex_reply"
-        else:
-            action = "needs_review"
     return {
         "thread_id": thread.get("id"),
         "is_resolved": bool(thread.get("isResolved")),
@@ -253,8 +227,6 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
         "original_line": first.get("originalLine") or last.get("originalLine"),
         "url": first.get("url") or last.get("url"),
         "comments": normalized_comments,
-        "codex_verdict": last_verdict,
-        "suggested_action": action,
     }
 
 
@@ -441,34 +413,7 @@ def build_review_summary(payload: dict[str, Any], codex_review_items: list[dict[
         for item in codex_review_items
         if item.get("source") in ("reviews", "issue_comments")
     ]
-    actions: list[dict[str, Any]] = []
-    for thread in unresolved_codex_threads:
-        action = thread["suggested_action"]
-        if action != "none":
-            actions.append(
-                {
-                    "type": action,
-                    "target": "review_thread",
-                    "thread_id": thread["thread_id"],
-                    "comment_id": thread["comment_id"],
-                    "path": thread["path"],
-                    "line": thread["line"],
-                    "url": thread["url"],
-                    "body_summary": thread["body_summary"],
-                }
-            )
     check_summary = summarize_checks(pr)
-    for bucket in ("failed", "cancelled"):
-        for check in check_summary["groups"][bucket]:
-            actions.append(
-                {
-                    "type": f"{bucket}_check",
-                    "target": "check",
-                    "name": check["name"],
-                    "workflow": check["workflow"],
-                    "details_url": check["details_url"],
-                }
-            )
     return {
         "pr": {
             "number": pr.get("number"),
@@ -497,7 +442,6 @@ def build_review_summary(payload: dict[str, Any], codex_review_items: list[dict[
         "unresolved_threads": unresolved_threads,
         "unresolved_codex_threads": unresolved_codex_threads,
         "review_summary_items": review_summary_items,
-        "suggested_actions": actions,
     }
 
 
@@ -543,8 +487,6 @@ def write_review_summary_md(path: Path, summary: dict[str, Any]) -> None:
                     f"- thread_id: `{thread.get('thread_id')}`",
                     f"- comment_id: `{thread.get('comment_id')}`",
                     f"- author: `{thread.get('author')}`",
-                    f"- suggested_action: `{thread.get('suggested_action')}`",
-                    f"- codex_verdict: `{thread.get('codex_verdict')}`",
                     f"- summary: {thread.get('body_summary') or ''}",
                     "",
                 ]
@@ -559,21 +501,6 @@ def write_review_summary_md(path: Path, summary: dict[str, Any]) -> None:
                 f"- {item.get('source')} {markdown_link(str(item.get('id')), item.get('html_url'))}: "
                 f"{short_text(item.get('body') or '')}"
             )
-    else:
-        lines.append("- None")
-    lines.extend(["", "## Suggested Actions", ""])
-    if summary["suggested_actions"]:
-        for action in summary["suggested_actions"]:
-            if action["target"] == "review_thread":
-                label = f"{action.get('path') or '(no path)'}:{action.get('line') or '?'}"
-                lines.append(
-                    f"- `{action['type']}` for {markdown_link(label, action.get('url'))}: "
-                    f"{action.get('body_summary') or ''}"
-                )
-            else:
-                lines.append(
-                    f"- `{action['type']}` for check `{action.get('name') or action.get('workflow')}`"
-                )
     else:
         lines.append("- None")
     lines.append("")
@@ -718,7 +645,6 @@ def main() -> int:
                 "codex_review_items": len(codex_review_items),
                 "unresolved_threads": review_summary["counts"]["unresolved_threads"],
                 "unresolved_codex_threads": review_summary["counts"]["unresolved_codex_threads"],
-                "suggested_actions": len(review_summary["suggested_actions"]),
             },
         }
         write_json(out_dir / "manifest.json", manifest)

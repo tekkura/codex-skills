@@ -76,13 +76,14 @@ def main() -> int:
     print(f"Reply body dir: {post_approval.get('reply_body_dir')}")
     print(f"Push command: {post_approval.get('push_command')}")
     print(f"Current-session prompt: {packet['current_session_review']['prompt_file']}")
+    print(f"Inline replies required after approval: {'yes' if packet.get('unresolved_thread_assessments') else 'no'}")
 
     print_section("Unresolved Threads")
     threads = packet.get("unresolved_thread_assessments") or []
     if not threads:
         print("None")
     for index, item in enumerate(threads, start=1):
-        print(f"{index}. {item.get('file') or '(no file)'}:{item.get('line') or '?'} - {item.get('classification')}")
+        print(f"{index}. {item.get('file') or '(no file)'}:{item.get('line') or '?'}")
         print_value("URL", item.get("comment_url") or "(unknown)")
         print_value("Planned commit", item.get("planned_commit"))
         print_value("Original line", item.get("original_line"))

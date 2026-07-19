@@ -71,7 +71,7 @@ Do not require the user to explicitly mention `#codex-reply`, unresolved threads
 
 For a fresh existing-PR review, the user-facing response must be decision-ready and must contain:
 
-1. Assessments of all unresolved threads, including classification, exact comment URL, file/line, current-code assessment, proposed fix or rationale, planned commit assignment, and draft in-thread response.
+1. Assessments of all unresolved inline threads, including exact comment URL, file/line, current-code assessment, proposed fix or rationale, planned commit assignment, and draft in-thread response.
 2. Newly discovered findings from the current-session review of the generated workflow-equivalent prompt and exact PR worktree.
 3. Proposed fixes grouped into meaningful commits.
 4. Files, findings, and validation associated with each proposed commit.
@@ -82,7 +82,7 @@ For a fresh existing-PR review, the user-facing response must be decision-ready 
 
 No file edits, commits, pushes, comments, thread resolutions, PR metadata writes, merges, closes, or check reruns may occur before that approval. If no valid unresolved or new issues exist, report that the PR looks mergeable, subject to remaining checks and review state.
 
-Every unresolved inline review thread listed in the packet must have a draft inline response in the approval prompt. Prior comments on the thread do not change this rule; unresolved status alone determines whether a response is needed.
+Every unresolved inline review thread listed in the packet must have a draft inline response in the approval prompt. Prior comments on the thread do not change this rule; unresolved status alone determines whether a response is needed. `Proposed commits: None` does not imply `Draft inline response: None`.
 
 Use this exact final-response shape for the approval prompt. Do not compress it into a normal review summary. Do not omit a section; write `None` when a section has no items.
 
@@ -96,8 +96,8 @@ PR state:
 - Review decision:
 - Required checks:
 
-Unresolved thread assessments:
-1. <file:line> - <classification>
+Unresolved inline thread assessments:
+1. <file:line>
    - Comment URL:
    - Current-code assessment:
    - Proposed fix or rationale:
@@ -186,7 +186,7 @@ Workflow:
    - Fall back to `AGENTS.md` only if the policy file is absent.
    - Use the PR milestone description as the only milestone-scoped review context.
    - Do not read local milestone, migration, or implementation-plan docs as PR requirements.
-3. Identify actionable items from `approval_packet.json` fields: `unresolved_thread_assessments`, `current_session_review`, `proposed_commits`, and `write_categories_after_approval`. Treat `non_actionable_top_level_targets` as context only.
+3. Identify actionable items from `approval_packet.json` fields: `unresolved_thread_assessments`, `current_session_review`, `proposed_commits`, and `write_categories_after_approval`. Treat every item in `unresolved_thread_assessments` as requiring a draft and approved inline response. Treat `non_actionable_top_level_targets` as context only.
 4. Summarize all findings and proposed fixes according to the approval response contract, then wait for user approval before editing or writing to GitHub.
 6. After approval, determine whether each item needs a repo diff or GitHub-side change.
 7. Apply the response path below. Do not wait for `codex-reply`, do not resolve threads, and do not re-run `review_pr_for_approval.py` just to wait for asynchronous workflow state. A later full review run can consume the updated PR/thread/check state.

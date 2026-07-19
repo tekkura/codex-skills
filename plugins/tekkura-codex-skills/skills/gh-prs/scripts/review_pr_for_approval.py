@@ -445,18 +445,6 @@ def build_current_session_review_context(
     }
 
 
-def classify_thread(thread: dict[str, Any]) -> str:
-    verdict = thread.get("codex_verdict")
-    action = thread.get("suggested_action")
-    if verdict == "AGREE":
-        return "already-acknowledged"
-    if action == "needs_followup_fix":
-        return "needs-follow-up"
-    if action == "needs_codex_reply":
-        return "valid-unfixed"
-    return "needs-follow-up"
-
-
 def draft_thread_response(thread: dict[str, Any], change_label: str) -> str:
     body = thread.get("body_summary") or "Addressed the review finding."
     return f"#codex-reply\nFixed in <{change_label} commit>\n\nPlanned response: {body}"
@@ -541,14 +529,12 @@ def build_report(
     top_level_responses, non_actionable_top_level_targets = split_top_level_responses(summary)
     thread_assessments = []
     for index, thread in enumerate(summary.get("unresolved_threads") or [], start=1):
-        classification = classify_thread(thread)
         change_label = f"Change {index}"
         path = thread.get("path")
         line = thread.get("line")
         original_line = thread.get("original_line")
         thread_assessments.append(
             {
-                "classification": classification,
                 "comment_url": thread.get("url"),
                 "file": path,
                 "line": line,
@@ -568,16 +554,6 @@ def build_report(
         )
 
     proposed_commits = []
-    for item in thread_assessments:
-        proposed_commits.append(
-            {
-                "label": item["planned_commit"],
-                "purpose": f"Address unresolved PR review feedback for {item.get('file') or '(unknown file)'}:{item.get('line') or '?'}",
-                "files": [item["file"]] if item.get("file") else [],
-                "findings": [item["comment_url"]] if item.get("comment_url") else [],
-                "validation": ["Agent must replace this with concrete lightweight validation before asking for approval."],
-            }
-        )
 
     write_categories = []
     if proposed_commits:
@@ -588,6 +564,9 @@ def build_report(
         write_categories.append("top-level PR comments for review-summary findings")
     if summary.get("checks", {}).get("counts", {}).get("failed") or summary.get("checks", {}).get("counts", {}).get("cancelled"):
         write_categories.append("check rerun or new push after explicit approval")
+    approval_request = "Approve all proposed items, approve selected items, or revise the proposal. No writes have been performed."
+    if thread_assessments:
+        approval_request = "Approve posting inline replies to unresolved review threads plus any proposed repo/check actions, approve selected items, or revise the proposal. No writes have been performed."
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -612,7 +591,7 @@ def build_report(
         "review_decision": summary.get("pr", {}).get("review_decision"),
         "required_check_state": summary.get("checks"),
         "write_categories_after_approval": sorted(set(write_categories)),
-        "approval_request": "Approve all proposed items, approve selected items, or revise the proposal. No writes have been performed.",
+        "approval_request": approval_request,
         "mandatory_final_response_shape": [
             "PR review is ready for approval. No writes have been performed.",
             "PR state",
@@ -666,7 +645,6 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
         "current_session_review": report["current_session_review"],
         "unresolved_thread_assessments": [
             {
-                "classification": item.get("classification"),
                 "comment_url": item.get("comment_url"),
                 "file": item.get("file"),
                 "line": item.get("line"),
@@ -718,6 +696,7 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
         f"- Reply body dir: `{packet.get('post_approval', {}).get('reply_body_dir')}`",
         f"- Push command: `{packet.get('post_approval', {}).get('push_command')}`",
         f"- Current-session prompt: `{packet['current_session_review']['prompt_file']}`",
+        f"- Inline replies required after approval: `{'yes' if packet.get('unresolved_thread_assessments') else 'no'}`",
         "",
         "## Unresolved Threads",
         "",
@@ -728,7 +707,6 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
             lines.extend(
                 [
                     f"### {item.get('file') or '(no file)'}:{item.get('line') or '?'}",
-                    f"- Classification: `{item.get('classification')}`",
                     f"- Comment URL: {item.get('comment_url') or '(unknown)'}",
                     f"- Planned commit: `{item.get('planned_commit')}`",
                     f"- Current assessment: {item.get('current_code_assessment')}",
@@ -791,7 +769,7 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
         f"- Changed files: {', '.join(report['diff_verification'].get('local_files') or []) or 'none'}",
         f"- Review decision: `{report.get('review_decision')}`",
         "",
-        "## Unresolved Thread Assessments",
+        "## Unresolved Inline Thread Assessments",
         "",
     ]
     if report["thread_assessments"]:
@@ -800,7 +778,6 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
             lines.extend(
                 [
                     f"### {location}",
-                    f"- Classification: `{item['classification']}`",
                     f"- URL: {item.get('comment_url') or '(unknown)'}",
                     f"- Planned commit: `{item['planned_commit']}`",
                     f"- Current-code assessment: {item['current_code_assessment']}",
@@ -900,8 +877,8 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
             "- Review decision:",
             "- Required checks:",
             "",
-            "Unresolved thread assessments:",
-            "1. <file:line> - <classification>",
+            "Unresolved inline thread assessments:",
+            "1. <file:line>",
             "   - Comment URL:",
             "   - Current-code assessment:",
             "   - Proposed fix or rationale:",
