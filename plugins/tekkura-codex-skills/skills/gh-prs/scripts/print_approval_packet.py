@@ -85,6 +85,7 @@ def main() -> int:
     for index, item in enumerate(threads, start=1):
         print(f"{index}. {item.get('file') or '(no file)'}:{item.get('line') or '?'}")
         print_value("URL", item.get("comment_url") or "(unknown)")
+        print_value("Review comment author", item.get("review_comment_author") or "(unknown)")
         print_value("Planned commit", item.get("planned_commit"))
         print_value("Original line", item.get("original_line"))
         print_block("Review comment", item.get("review_comment"))

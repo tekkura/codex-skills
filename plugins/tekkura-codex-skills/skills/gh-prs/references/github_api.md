@@ -123,7 +123,7 @@ Write reply body files under `approval_packet.post_approval.reply_body_dir`, not
 
 Every unresolved inline review thread in the approval packet needs an approved in-thread response, regardless of prior comments already present on the thread. Do not use prior `#codex-reply` comments or `Proposed commits: None` as a reason to produce `Draft inline response: None`.
 
-Use this for `#codex-reply` responses tied to inline review comments. For code fixes, the body must start with:
+Use this helper for inline review comments. For Codex/GitHub Actions authored review comments, code-fix bodies must start with:
 
 ```text
 #codex-reply
@@ -131,6 +131,8 @@ Fixed in <commit-hash>
 ```
 
 Do not use a top-level issue comment for inline review-thread fixes.
+
+For human reviewer comments, do not include `#codex-reply`; post the same substantive inline response without the workflow trigger marker.
 
 Do not poll for `codex-reply` verdicts and do not resolve review threads in this skill. Post the approved inline replies and stop. A later full PR review run can consume changed thread state.
 

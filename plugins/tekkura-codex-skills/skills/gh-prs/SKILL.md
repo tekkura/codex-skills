@@ -59,7 +59,7 @@ Default workflow:
 5. After approval, make the approved changes.
 6. Commit once per meaningful change.
 7. Push to the PR head branch.
-8. For every unresolved inline review thread in the approval packet, reply in-thread with the approved response. Use `#codex-reply` and `Fixed in <commit>` for code fixes or already-fixed code threads.
+8. For every unresolved inline review thread in the approval packet, reply in-thread with the approved response. Use `#codex-reply` only when replying to Codex/GitHub Actions authored review comments; human reviewer threads get normal inline replies.
 9. Report posted replies, the pushed commit, and any remaining checks or review state that still require a later workflow/user pass.
 10. End by offering the next actions `check again` or `cleanup`. `check again` re-runs the review helper for the same PR. `cleanup` removes the helper-created worktree and artifacts with `cleanup_review_artifacts.py`.
 
@@ -71,7 +71,7 @@ Do not require the user to explicitly mention `#codex-reply`, unresolved threads
 
 For a fresh existing-PR review, the user-facing response must be decision-ready and must contain:
 
-1. Assessments of all unresolved inline threads, including exact comment URL, file/line, current-code assessment, proposed fix or rationale, planned commit assignment, and draft in-thread response.
+1. Assessments of all unresolved inline threads, including exact comment URL, review comment author, file/line, current-code assessment, proposed fix or rationale, planned commit assignment, and draft in-thread response.
 2. Newly discovered findings from the current-session review of the generated workflow-equivalent prompt and exact PR worktree.
 3. Proposed fixes grouped into meaningful commits.
 4. Files, findings, and validation associated with each proposed commit.
@@ -99,6 +99,7 @@ PR state:
 Unresolved inline thread assessments:
 1. <file:line>
    - Comment URL:
+   - Review comment author:
    - Current-code assessment:
    - Proposed fix or rationale:
    - Planned commit:
@@ -210,13 +211,14 @@ When repo changes are needed, commit directly to the PR head branch:
 - Every unresolved inline review thread listed in the approval packet must receive the approved in-thread response after approval, regardless of prior comments on that thread.
 - Write reply body files under `approval_packet.post_approval.reply_body_dir`, not global `/tmp`, so cleanup removes them with the other review artifacts.
 - Do not run `post_review_reply.py --help` during normal workflow; the required arguments are documented here and in the packet.
-- Code-fix replies must start exactly:
+- Replies to Codex/GitHub Actions authored review comments should start exactly:
 
 ```text
 #codex-reply
 Fixed in <commit-hash>
 ```
 
+- Replies to human reviewer comments must not include `#codex-reply`; use the same substantive response without the workflow trigger marker.
 - Do not wait for `codex-reply` workflow verdicts and do not resolve threads in this skill. Post the approved replies and stop. A later full PR review run is responsible for consuming any workflow verdicts or changed thread state.
 
 ### Check Again Or Cleanup
@@ -230,8 +232,9 @@ Fixed in <commit-hash>
 ### GitHub-Side Fixes
 
 - Update the PR description or other GitHub-side state directly after approval.
-- If responding to a review comment, reply in-thread with `#codex-reply`.
-- If responding to a top-level issue comment, post a new PR comment linking the original comment URL and using the same `#codex-reply` body.
+- If responding to a Codex/GitHub Actions review comment, reply in-thread with `#codex-reply`.
+- If responding to a human review comment, reply in-thread without `#codex-reply`.
+- If responding to a top-level issue comment, post a new PR comment linking the original comment URL and use `#codex-reply` only for Codex/GitHub Actions authored comments.
 
 ### Review-Summary Findings
 

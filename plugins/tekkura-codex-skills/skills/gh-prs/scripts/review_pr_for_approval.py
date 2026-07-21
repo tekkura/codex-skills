@@ -445,9 +445,17 @@ def build_current_session_review_context(
     }
 
 
+def is_codex_review_author(author: str) -> bool:
+    normalized = author.strip().lower().replace("_", "-")
+    return normalized in {"github-actions[bot]", "github-actions", "codex-review", "codex"}
+
+
 def draft_thread_response(thread: dict[str, Any], change_label: str) -> str:
     body = thread.get("body_summary") or "Addressed the review finding."
-    return f"#codex-reply\nFixed in <{change_label} commit>\n\nPlanned response: {body}"
+    response = f"Fixed in <{change_label} commit>\n\nPlanned response: {body}"
+    if is_codex_review_author(str(thread.get("author") or "")):
+        return f"#codex-reply\n{response}"
+    return response
 
 
 def compact_text(text: str, limit: int = 1200) -> str:
@@ -541,6 +549,7 @@ def build_report(
                 "original_line": original_line,
                 "thread_id": thread.get("thread_id"),
                 "comment_id": thread.get("comment_id"),
+                "review_comment_author": thread.get("author"),
                 "review_comment": thread.get("body"),
                 "thread_comments": comments_by_thread.get(str(thread.get("thread_id") or ""), []),
                 "current_line_excerpt": current_line_excerpt(worktree, path, line),
@@ -559,7 +568,7 @@ def build_report(
     if proposed_commits:
         write_categories.extend(["repo file edits", "git commits", "git push to PR head branch"])
     if thread_assessments:
-        write_categories.append("inline review-thread #codex-reply comments")
+        write_categories.append("inline review-thread replies")
     if top_level_responses:
         write_categories.append("top-level PR comments for review-summary findings")
     if summary.get("checks", {}).get("counts", {}).get("failed") or summary.get("checks", {}).get("counts", {}).get("cancelled"):
@@ -651,6 +660,7 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
                 "original_line": item.get("original_line"),
                 "thread_id": item.get("thread_id"),
                 "comment_id": item.get("comment_id"),
+                "review_comment_author": item.get("review_comment_author"),
                 "review_comment": item.get("review_comment"),
                 "thread_comments": item.get("thread_comments") or [],
                 "current_line_excerpt": item.get("current_line_excerpt") or [],
@@ -708,6 +718,7 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
                 [
                     f"### {item.get('file') or '(no file)'}:{item.get('line') or '?'}",
                     f"- Comment URL: {item.get('comment_url') or '(unknown)'}",
+                    f"- Review comment author: `{item.get('review_comment_author') or '(unknown)'}`",
                     f"- Planned commit: `{item.get('planned_commit')}`",
                     f"- Current assessment: {item.get('current_code_assessment')}",
                     f"- Proposed fix/rationale: {item.get('proposed_fix_or_rationale')}",
@@ -779,6 +790,7 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
                 [
                     f"### {location}",
                     f"- URL: {item.get('comment_url') or '(unknown)'}",
+                    f"- Review comment author: `{item.get('review_comment_author') or '(unknown)'}`",
                     f"- Planned commit: `{item['planned_commit']}`",
                     f"- Current-code assessment: {item['current_code_assessment']}",
                     f"- Proposed fix/rationale: {item['proposed_fix_or_rationale']}",

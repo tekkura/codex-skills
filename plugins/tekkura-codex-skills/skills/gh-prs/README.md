@@ -38,6 +38,7 @@ Important behavior:
 - Unresolved inline thread presence is enough to require a draft inline response.
 - Prior comments on a thread do not remove the need for an approved inline response.
 - `Proposed commits: None` does not imply `Draft inline response: None`.
+- `#codex-reply` is only for Codex/GitHub Actions authored review comments. Human reviewer threads get normal inline replies.
 - The skill does not wait for `codex-reply` workflow verdicts and does not resolve threads.
 - Top-level PR comments are not posted by default for review-summary text.
 
