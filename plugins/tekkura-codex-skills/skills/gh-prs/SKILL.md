@@ -195,9 +195,10 @@ Workflow:
 
 When repo changes are needed, commit directly to the PR head branch:
 
-- Prefer a clean checkout that is already on the PR head branch.
-- If the current checkout is on the PR head branch but dirty, stop and tell the user to commit or clean it before proceeding.
-- If the PR head branch is checked out in another worktree and cannot be checked out here, stop and ask the user which checkout to use. Do not create another branch.
+- Before editing, compare the current checkout `HEAD` to `approval_packet.pr_state.head_sha`.
+- If the current checkout is at the PR head commit and tracked files are clean, implement and commit in the current checkout.
+- If the current checkout is at the PR head commit but tracked files are dirty, stop and tell the user to commit or clean it before proceeding.
+- If the current checkout is not at the PR head commit, continue with the existing helper workflow. Do not commit in the helper's detached review worktree just because it exists.
 - If validation uses Python bytecode compilation, set `PYTHONPYCACHEPREFIX=/tmp/codex-pycache` so no repo-local `__pycache__` cleanup is needed.
 - Use exactly one pre-edit Git state check to confirm branch, HEAD, and clean state, and exactly one post-commit command to capture the full commit hash. Do not run routine post-edit `git diff`, repeated `git status`, or repeated `git rev-parse` commands unless debugging a concrete inconsistency.
 - Push with the packet's shell-quoted `post_approval.push_command`; tooling may use `post_approval.push_args` directly. If sandboxed SSH fails, retry that same exact command with escalation. Do not suggest a persistent `git push` prefix rule because flags such as `--force` could be appended in future commands.
