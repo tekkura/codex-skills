@@ -11,6 +11,7 @@ the user for approval.
 from __future__ import annotations
 
 import argparse
+import base64
 import difflib
 import json
 import os
@@ -27,6 +28,8 @@ PR_URL_RE = re.compile(
     r"^https?://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/pull/(?P<number>\d+)(?:/.*)?$"
 )
 DEFAULT_CODEX_MODEL = "gpt-5.5"
+SHARED_POLICY_REPOSITORY = "tekkura/.github"
+SHARED_POLICY_REF = "main"
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILLS_DIR = SCRIPT_DIR.parent.parent
 PREPARE_WORKTREE = SKILLS_DIR / "multi-agent-worktrees" / "scripts" / "prepare_worktree.py"
@@ -372,18 +375,45 @@ def workflow_value(workflow_text: str, key: str) -> str | None:
 
 def resolve_review_config(worktree: Path) -> dict[str, Any]:
     workflow_path = worktree / ".github" / "workflows" / "codex-review.yml"
-    prompt_path = ".github/codex/prompts/review.md"
     model = DEFAULT_CODEX_MODEL
     if workflow_path.is_file():
         workflow_text = workflow_path.read_text(encoding="utf-8")
-        prompt_path = workflow_value(workflow_text, "review_prompt_path") or prompt_path
         model = workflow_value(workflow_text, "codex_model") or model
     return {
         "workflow_path": str(workflow_path) if workflow_path.is_file() else "",
-        "review_prompt_path": prompt_path,
-        "review_prompt_exists": (worktree / prompt_path).is_file(),
+        "shared_policy_repository": SHARED_POLICY_REPOSITORY,
+        "shared_policy_ref": SHARED_POLICY_REF,
         "model": model,
     }
+
+
+def fetch_github_file(repository: str, ref: str, path: str) -> str:
+    proc = run(["gh", "api", "--method", "GET", f"repos/{repository}/contents/{path}", "-f", f"ref={ref}"])
+    payload = json.loads(proc.stdout)
+    if payload.get("encoding") != "base64" or not payload.get("content"):
+        raise ReportError(f"Unexpected GitHub contents payload for {repository}@{ref}:{path}")
+    try:
+        return base64.b64decode(str(payload["content"])).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReportError(f"Shared policy file is not UTF-8: {repository}@{ref}:{path}") from exc
+
+
+def write_shared_policy_inputs(out_dir: Path, review_config: dict[str, Any]) -> dict[str, Path]:
+    shared_dir = out_dir / "shared-policy"
+    shared_dir.mkdir(parents=True, exist_ok=True)
+    repository = str(review_config["shared_policy_repository"])
+    ref = str(review_config["shared_policy_ref"])
+    files = {
+        "shared_agents_file": shared_dir / "AGENTS.md",
+        "shared_pr_workflow_file": shared_dir / "docs" / "pr-workflow.md",
+    }
+    for key, relative_path in (
+        ("shared_agents_file", "AGENTS.md"),
+        ("shared_pr_workflow_file", "docs/pr-workflow.md"),
+    ):
+        files[key].parent.mkdir(parents=True, exist_ok=True)
+        files[key].write_text(fetch_github_file(repository, ref, relative_path), encoding="utf-8")
+    return files
 
 
 def write_review_inputs(out_dir: Path, pr: dict[str, Any]) -> dict[str, Any]:
@@ -411,6 +441,7 @@ def build_current_session_review_context(
     review_config: dict[str, Any],
 ) -> dict[str, Any]:
     inputs = write_review_inputs(out_dir, pr)
+    shared_policy_inputs = write_shared_policy_inputs(out_dir, review_config)
     prompt_file = out_dir / "codex-pr-review-prompt.md"
     prompt_builder = SCRIPT_DIR / "build_local_codex_review_prompt.py"
     build_cmd = [
@@ -424,8 +455,14 @@ def build_current_session_review_context(
         head_sha,
         "--output",
         str(prompt_file),
-        "--review-prompt-path",
-        review_config["review_prompt_path"],
+        "--shared-agents-path",
+        str(shared_policy_inputs["shared_agents_file"]),
+        "--shared-pr-workflow-path",
+        str(shared_policy_inputs["shared_pr_workflow_file"]),
+        "--repo-agents-path",
+        "AGENTS.md",
+        "--repo-review-policy-path",
+        "docs/codex-review-policy.md",
     ]
     if inputs["milestone_title"]:
         build_cmd.extend(["--milestone-title", inputs["milestone_title"]])
@@ -439,6 +476,10 @@ def build_current_session_review_context(
         "milestone_title": inputs["milestone_title"],
         "milestone_description_file": str(inputs["milestone_description_file"]) if inputs["milestone_description_file"] else "",
         "workflow_model": review_config["model"],
+        "shared_policy_repository": review_config["shared_policy_repository"],
+        "shared_policy_ref": review_config["shared_policy_ref"],
+        "shared_agents_file": str(shared_policy_inputs["shared_agents_file"]),
+        "shared_pr_workflow_file": str(shared_policy_inputs["shared_pr_workflow_file"]),
         "base_sha": base_sha,
         "head_sha": head_sha,
         "agent_action": "The current Codex session must read this prompt and inspect the exact worktree to identify additional review findings before asking for approval.",

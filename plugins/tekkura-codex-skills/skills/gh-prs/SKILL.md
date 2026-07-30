@@ -143,23 +143,23 @@ Confirmation must include the exact repository, head, base, title/body summary, 
 
 Before `gh pr create`, before marking a draft PR ready, before any substantial pre-publication PR body update, and whenever the user asks to review an existing PR locally, reproduce the shared `codex-review` prompt locally and have the current Codex session perform that review. Do not invoke a nested `codex review` command and do not substitute a separate heuristic checklist as the primary review.
 
-Use this gate when the repo contains `.github/workflows/codex-review.yml` and `.github/codex/prompts/review.md`. If either is missing, run a clearly labeled best-effort current-session review and say it is not equivalent to the shared workflow.
+The local prompt must match the shared `tekkura/.github` workflow contract: shared policy from `tekkura/.github@main`, repo-local `AGENTS.md` and `docs/codex-review-policy.md` from the PR head when present, GitHub milestone context, the exact PR body, and the verified base/head diff range. Do not depend on repo-local prompt files.
 
 Required current-session review workflow:
 
 1. Finish or check out the candidate branch content to review. For new PRs, prefer committed candidate changes so the current session reviews the same content that will be pushed. For existing PRs, check out the PR head or otherwise ensure local `HEAD` matches the PR head SHA before reviewing.
 2. Use the exact PR body for review. For new PRs, draft the body that will be passed to `gh pr create` or `gh pr edit` and write it to a temp file. For existing PRs, fetch the body with `gh pr view --json body` and write that exact body to a temp file.
-3. Resolve the base branch, selected milestone title/description if any, review prompt path, and model.
+3. Resolve the base branch, selected milestone title/description if any, shared policy source, and model.
    - Read the wrapper `.github/workflows/codex-review.yml` when present.
-   - Use its `review_prompt_path` value when explicit.
    - Use the wrapper `codex_model` value when explicit; otherwise use the shared workflow default `gpt-5.5`.
+   - Use shared policy from `tekkura/.github@main`; locally the helper fetches `AGENTS.md` and `docs/pr-workflow.md` into the PR artifact directory.
    - For existing PRs, fetch milestone metadata with `gh pr view <number-or-url> --repo owner/repo --json milestone`.
    - For new PRs, use the milestone selected for `gh pr create`; if no milestone is selected, review without milestone context.
    - When a milestone is selected, write the GitHub milestone description to a temp file and pass that file to the prompt builder.
 4. Build the local prompt:
 
 ```bash
-python3 "$HOME/.codex/skills/gh-prs/scripts/build_local_codex_review_prompt.py" --pr-body-file /tmp/pr-body.md --base <base> --head HEAD [--milestone-title "<milestone-title>" --milestone-description-file /tmp/pr-milestone.md]
+python3 "$HOME/.codex/skills/gh-prs/scripts/build_local_codex_review_prompt.py" --pr-body-file /tmp/pr-body.md --base <base> --head HEAD --shared-agents-path tmp/gh-prs/<owner>-<repo>-pr-<number>/shared-policy/AGENTS.md --shared-pr-workflow-path tmp/gh-prs/<owner>-<repo>-pr-<number>/shared-policy/docs/pr-workflow.md [--milestone-title "<milestone-title>" --milestone-description-file /tmp/pr-milestone.md]
 ```
 
 5. Read the generated prompt file and inspect the exact worktree. Treat this as the review prompt for the current Codex session.
