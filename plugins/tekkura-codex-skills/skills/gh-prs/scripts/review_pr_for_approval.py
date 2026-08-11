@@ -222,7 +222,13 @@ def ensure_pr_objects(repo_root: Path, remote: str, number: int, base_ref: str, 
         raise ReportError(f"PR commit objects are still missing after targeted fetch: {', '.join(missing)}")
 
 
-def prepare_linked_worktree(repo_root: Path, worktree: Path, head_sha: str, task: str) -> dict[str, Any]:
+def prepare_linked_worktree(
+    repo_root: Path,
+    worktree: Path,
+    head_sha: str,
+    head_ref: str,
+    task: str,
+) -> dict[str, Any]:
     proc = run(
         [
             "python3",
@@ -234,7 +240,9 @@ def prepare_linked_worktree(repo_root: Path, worktree: Path, head_sha: str, task
             "--task",
             task,
             "--mode",
-            "detached",
+            "branch",
+            "--branch",
+            head_ref,
         ],
         cwd=repo_root,
     )
@@ -255,14 +263,17 @@ def ensure_pr_worktree(
     task = f"gh-prs/{owner}-{repo}-pr-{number}"
     base_sha = str(((pr.get("base") or {}).get("sha") or "")).strip()
     head_sha = str(((pr.get("head") or {}).get("sha") or "")).strip()
+    head_ref = str(((pr.get("head") or {}).get("ref") or "")).strip()
     base_ref = str(((pr.get("base") or {}).get("ref") or "")).strip()
     if not base_sha or not head_sha:
         raise ReportError("PR base/head SHA is missing from GitHub payload")
+    if not head_ref:
+        raise ReportError("PR head ref is missing from GitHub payload")
     if not base_ref:
         raise ReportError("PR base ref is missing from GitHub payload")
 
     ensure_pr_objects(repo_root, remote, number, base_ref, base_sha, head_sha)
-    prepared = prepare_linked_worktree(repo_root, worktree, head_sha, task)
+    prepared = prepare_linked_worktree(repo_root, worktree, head_sha, head_ref, task)
     ensure_clean_worktree(worktree)
     current_head = run(["git", "rev-parse", "HEAD"], cwd=worktree).stdout.strip()
     if current_head != head_sha:

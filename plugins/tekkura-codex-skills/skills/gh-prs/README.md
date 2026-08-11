@@ -25,10 +25,10 @@ When asked to review an existing PR, Codex should:
 
 1. Run `review_pr_for_approval.py` from the target repository checkout.
 2. Read the generated `approval_packet.md`, `approval_packet.json`, `pr.diff`, repository review policy, and current-session review prompt.
-3. Inspect the prepared PR worktree for the exact changed code.
+3. Inspect the prepared PR head-branch worktree for the exact changed code.
 4. Return an approval packet to the user before any writes.
 5. After approval, make approved repo edits if needed.
-6. Commit approved edits directly to the PR head branch.
+6. Commit approved edits directly in the prepared PR head-branch worktree.
 7. Push to the PR head branch with the packet-provided push command.
 8. Post approved inline replies for every unresolved inline review thread in the packet.
 9. Stop and offer `check again` or `cleanup`.

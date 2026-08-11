@@ -10,9 +10,9 @@ Run the bundled canonical helper by absolute path so it is never confused with t
 python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "$PR_URL"
 ```
 
-Run this helper from the target repository checkout. It uses the current `gh` authentication, verifies the checkout has an existing remote for the PR repository, ensures the exact base/head commit objects are available, creates or reuses a linked PR worktree through `multi-agent-worktrees/scripts/prepare_worktree.py`, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a compact approval packet plus verbose debugging reports. If commit objects are missing, it may perform one targeted fetch from the matching remote; it does not clone, prune, add remotes, rewrite remote URLs, run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
+Run this helper from the target repository checkout. It uses the current `gh` authentication, verifies the checkout has an existing remote for the PR repository, ensures the exact base/head commit objects are available, creates or reuses a linked PR worktree on the PR head branch through `multi-agent-worktrees/scripts/prepare_worktree.py`, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a compact approval packet plus verbose debugging reports. If commit objects are missing, it may perform one targeted fetch from the matching remote; it does not clone, prune, add remotes, rewrite remote URLs, run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
 
-Do not preflight this path with source-checkout `git status`. Unrelated source-checkout dirt does not block read-only PR review preparation because the helper uses a separate linked PR worktree and validates that worktree directly.
+Do not preflight this path with source-checkout `git status`. Unrelated source-checkout dirt does not block PR review preparation because the helper uses a separate linked PR head-branch worktree and validates that worktree directly.
 
 Read these first:
 
@@ -83,7 +83,7 @@ gh api graphql \
 
 Approved review-feedback fixes should be committed to the PR head branch. Do not create a separate branch.
 
-After approval, prefer a clean checkout that is already on the PR head branch. If the current checkout is on the PR head branch but dirty, stop and tell the user to commit or clean it before proceeding. If the PR head branch is checked out in another worktree and cannot be checked out here, stop and ask the user which checkout to use.
+After approval, prefer the clean prepared PR worktree, which should already be on the PR head branch. If the current checkout is on the PR head branch but dirty, stop and tell the user to commit or clean it before proceeding. If the PR head branch is checked out in another worktree and cannot be checked out here, stop and ask the user which checkout to use.
 
 ```bash
 git switch <approval_packet.pr_state.head_ref>
