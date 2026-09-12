@@ -287,6 +287,7 @@ def collect_codex_review_items(
                     "line": item.get("line"),
                     "side": item.get("side"),
                     "state": item.get("state"),
+                    "commit_id": item.get("commit_id"),
                     "submitted_at": item.get("submitted_at"),
                     "body": body_text(item),
                 }
@@ -377,11 +378,16 @@ def review_state(review: dict[str, Any]) -> str:
 
 def summarize_reviews(reviews: list[dict[str, Any]]) -> dict[str, Any]:
     latest_by_author: dict[str, dict[str, Any]] = {}
-    for review in reviews:
+    latest_decision_by_author: dict[str, dict[str, Any]] = {}
+    ordered_reviews = sorted(
+        reviews,
+        key=lambda review: (str(review.get("submitted_at") or ""), int(review.get("id") or 0)),
+    )
+    for review in ordered_reviews:
         author = actor_login(review)
         if not author:
             continue
-        latest_by_author[author] = {
+        item = {
             "id": review.get("id"),
             "node_id": review.get("node_id"),
             "author": author,
@@ -389,12 +395,19 @@ def summarize_reviews(reviews: list[dict[str, Any]]) -> dict[str, Any]:
             "submitted_at": review.get("submitted_at"),
             "commit_id": review.get("commit_id"),
             "html_url": review.get("html_url"),
+            "body": body_text(review),
             "body_summary": short_text(body_text(review)),
         }
+        latest_by_author[author] = item
+        if item["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            latest_decision_by_author[author] = item
     return {
         "latest_by_author": sorted(latest_by_author.values(), key=lambda item: item["author"]),
+        "latest_decision_by_author": sorted(
+            latest_decision_by_author.values(), key=lambda item: item["author"]
+        ),
         "changes_requested": [
-            item for item in latest_by_author.values() if item.get("state") == "CHANGES_REQUESTED"
+            item for item in latest_decision_by_author.values() if item.get("state") == "CHANGES_REQUESTED"
         ],
     }
 

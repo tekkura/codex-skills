@@ -97,6 +97,10 @@ def main() -> int:
     print(f"Push command: {post_approval.get('push_command')}")
     print(f"Current-session prompt: {packet['current_session_review']['prompt_file']}")
     print(f"Inline replies required after approval: {'yes' if packet.get('unresolved_thread_assessments') else 'no'}")
+    print(
+        "Review-level responses require assessment: "
+        f"{'yes' if packet.get('unresolved_review_summary_assessments') else 'no'}"
+    )
 
     print_section("Unresolved Threads")
     threads = packet.get("unresolved_thread_assessments") or []
@@ -124,6 +128,23 @@ def main() -> int:
             for comment in comments:
                 print(f"   - {comment.get('url') or '(unknown)'}")
                 print_block("Summary", comment.get("body_summary"), indent="     ")
+
+    print_section("Unresolved Review-Level Change Requests")
+    review_summaries = packet.get("unresolved_review_summary_assessments") or []
+    if not review_summaries:
+        print("None")
+    for index, item in enumerate(review_summaries, start=1):
+        print(f"{index}. Review {item.get('review_id') or '(unknown)'}")
+        print_value("URL", item.get("review_url") or "(unknown)")
+        print_value("Author", item.get("review_author") or "(unknown)")
+        print_value("State", item.get("state") or "(unknown)")
+        print_value("Commit", item.get("commit_id") or "(unknown)")
+        print_value("Planned commit", item.get("planned_commit"))
+        print_block("Review body", item.get("review_body"))
+        print_block("Assessment", item.get("current_code_assessment"))
+        print_block("Fix/rationale", item.get("proposed_fix_or_rationale"))
+        print_block("Response route", item.get("response_route"))
+        print_block("Draft top-level response", item.get("draft_top_level_response"))
 
     print_section("Proposed Commits")
     commits = packet.get("proposed_commits") or []
@@ -159,6 +180,8 @@ def main() -> int:
         print("None")
     for item in targets:
         print(f"- {item.get('source_url') or '(unknown)'}: {item.get('reason')}")
+        if item.get("body_summary"):
+            print_block("Summary", item.get("body_summary"), indent="  ")
 
     print_section("Write Categories After Approval")
     categories = packet.get("write_categories_after_approval") or []

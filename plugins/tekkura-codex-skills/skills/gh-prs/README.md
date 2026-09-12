@@ -30,17 +30,18 @@ When asked to review an existing PR, Codex should:
 5. After approval, make approved repo edits if needed.
 6. Commit approved edits directly in the prepared PR head-branch worktree.
 7. Push to the PR head branch with the packet-provided push command.
-8. Post approved inline replies for every unresolved inline review thread in the packet.
+8. Post approved inline replies and linked top-level responses for every unresolved target in the packet.
 9. Stop and offer `check again` or `cleanup`.
 
 Important behavior:
 
 - Unresolved inline thread presence is enough to require a draft inline response.
+- Each reviewer's latest decision-bearing `CHANGES_REQUESTED` review requires assessment of its complete body and a draft linked top-level response. Later `APPROVED`, `CHANGES_REQUESTED`, or `DISMISSED` decisions supersede older ones; `COMMENTED` reviews do not.
 - Prior comments on a thread do not remove the need for an approved inline response.
 - `Proposed commits: None` does not imply `Draft inline response: None`.
 - `#codex-reply` is only for Codex/GitHub Actions authored review comments. Human reviewer threads get normal inline replies.
 - The skill does not wait for `codex-reply` workflow verdicts and does not resolve threads.
-- Top-level PR comments are not posted by default for review-summary text.
+- Historical and informational review summaries remain context only; approved latest review-level change requests receive linked top-level responses.
 - Each refresh is staged under a generation ID and published only when complete. A failed run invalidates the current packet; do not use residual artifacts or construct a manual review checkout.
 - Tracked dirt or a head-SHA mismatch blocks reuse. Untracked dirt is reported for relevance assessment and is never cleaned automatically.
 

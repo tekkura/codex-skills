@@ -40,7 +40,7 @@ Run the helper from the target repository checkout. If the PR head branch is alr
 
 The reused checkout must already be at the exact GitHub PR head SHA. Tracked changes or a SHA mismatch stop the helper; do not clean, reset, stash, switch, or discard anything automatically. Untracked-only dirt is recorded in the packet as a warning. Before validation or edits, assess whether those paths can affect the review or test results and ask the user before any cleanup. Helper artifacts under the review output directory are excluded from this assessment.
 
-Run `print_approval_packet.py` on `approval_packet.json` before reading any generated artifact. Each refresh is built in a generation-specific staging directory and published behind an atomic completion marker. The printer rejects incomplete or generation-mismatched output; if it rejects the packet, do not read or use older artifacts. After it succeeds, read `approval_packet.md` and the helper-generated `pr.diff`. The packet is authoritative for pre-approval PR state: base/head refs and SHAs, review decision, unresolved threads, required check groups/counts, canonical full-diff artifact path, changed files, worktree ownership/dirty state, post-approval push/reply paths, and write categories. Do not run `gh pr checks`, `gh pr view`, or extra status/diff commands during the initial pre-approval review. Use `approval_packet.json` only for targeted fields the printer lacks. Keep `review_report.md`, `review_report.json`, and raw context artifacts for helper debugging only. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
+Run `print_approval_packet.py` on `approval_packet.json` before reading any generated artifact. Each refresh is built in a generation-specific staging directory and published behind an atomic completion marker. The printer rejects incomplete or generation-mismatched output; if it rejects the packet, do not read or use older artifacts. After it succeeds, read `approval_packet.md` and the helper-generated `pr.diff`. The packet is authoritative for pre-approval PR state: base/head refs and SHAs, review decision, unresolved inline threads, each reviewer's latest unresolved review-level change request, required check groups/counts, canonical full-diff artifact path, changed files, worktree ownership/dirty state, post-approval push/reply paths, and write categories. Do not run `gh pr checks`, `gh pr view`, or extra status/diff commands during the initial pre-approval review. Use `approval_packet.json` only for targeted fields the printer lacks. Keep `review_report.md`, `review_report.json`, and raw context artifacts for helper debugging only. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
 
 If the helper reports a sandbox, network, or permission failure while fetching GitHub data or preparing the PR worktree, retry the same helper command once with escalated execution. For any other helper failure, report it and stop the PR review. Do not inspect residual packets, build an archive/detached checkout, invoke nested `codex review`, or assemble a manual review fallback. Debug helper artifacts only when the user asks to diagnose the helper itself.
 
@@ -59,11 +59,11 @@ Default workflow:
 5. After approval, make the approved changes.
 6. Commit once per meaningful change.
 7. Push to the PR head branch.
-8. For every unresolved inline review thread in the approval packet, reply in-thread with the approved response. Use `#codex-reply` only when replying to Codex/GitHub Actions authored review comments; human reviewer threads get normal inline replies.
+8. Reply to every approved unresolved target: reply in-thread for inline threads and post a top-level response linking each latest review-level change request. Use `#codex-reply` only for Codex/GitHub Actions authored targets; human reviewer responses omit it.
 9. Report posted replies, the pushed commit, and any remaining checks or review state that still require a later workflow/user pass.
 10. End by offering the next actions `check again` or `cleanup`. `check again` re-runs the review helper for the same PR. `cleanup` removes the helper-created worktree and artifacts with `cleanup_review_artifacts.py`.
 
-If the report and current-session review find no unresolved valid review issues, stop and say the PR looks good to merge, subject to required checks and repository policy.
+If the report and current-session review find no unresolved valid inline or review-level issues, stop and say the PR looks good to merge, subject to required checks and repository policy.
 
 Do not require the user to explicitly mention `#codex-reply`, unresolved threads, current-session review, or check state for this behavior. Those are default responsibilities of PR review.
 
@@ -72,17 +72,18 @@ Do not require the user to explicitly mention `#codex-reply`, unresolved threads
 For a fresh existing-PR review, the user-facing response must be decision-ready and must contain:
 
 1. Assessments of all unresolved inline threads, including exact comment URL, review comment author, file/line, current-code assessment, proposed fix or rationale, planned commit assignment, and draft in-thread response.
-2. Newly discovered findings from the current-session review of the generated workflow-equivalent prompt and exact PR worktree.
-3. Proposed fixes grouped into meaningful commits.
-4. Files, findings, and validation associated with each proposed commit.
-5. Draft inline responses, using placeholder future commits such as `<Change 1 commit>`.
-6. Exact base/head SHAs, current review decision, and required-check state.
-7. Exact write categories that would follow approval, such as repo edits, commits, pushes, review-thread replies, thread resolutions, or check reruns.
-8. A direct request for the user to approve all items, approve selected items, or revise the proposal.
+2. Assessments of every finding in each reviewer's latest `CHANGES_REQUESTED` review, including exact review URL, author, review commit, full body, current-code assessment, proposed fix or rationale, planned commit assignment, and draft linked top-level response.
+3. Newly discovered findings from the current-session review of the generated workflow-equivalent prompt and exact PR worktree.
+4. Proposed fixes grouped into meaningful commits.
+5. Files, findings, and validation associated with each proposed commit.
+6. Draft inline and review-level responses, using placeholder future commits such as `<Change 1 commit>`.
+7. Exact base/head SHAs, current review decision, and required-check state.
+8. Exact write categories that would follow approval, such as repo edits, commits, pushes, review-thread replies, top-level review responses, thread resolutions, or check reruns.
+9. A direct request for the user to approve all items, approve selected items, or revise the proposal.
 
 No file edits, commits, pushes, comments, thread resolutions, PR metadata writes, merges, closes, or check reruns may occur before that approval. If no valid unresolved or new issues exist, report that the PR looks mergeable, subject to remaining checks and review state.
 
-Every unresolved inline review thread listed in the packet must have a draft inline response in the approval prompt. Prior comments on the thread do not change this rule; unresolved status alone determines whether a response is needed. `Proposed commits: None` does not imply `Draft inline response: None`.
+Every unresolved inline review thread and latest review-level change request listed in the packet must have an assessment and draft response. A later decision-bearing review (`APPROVED`, `CHANGES_REQUESTED`, or `DISMISSED`) from the same author supersedes their earlier decision; a `COMMENTED` review does not. Keep superseded change requests as historical context but do not treat them as actionable. `Proposed commits: None` does not imply that required responses may be omitted.
 
 Use this exact final-response shape for the approval prompt. Do not compress it into a normal review summary. Do not omit a section; write `None` when a section has no items.
 
@@ -105,6 +106,17 @@ Unresolved inline thread assessments:
    - Planned commit:
    - Draft inline response:
 
+Unresolved review-level change request assessments:
+1. <review ID or None>
+   - Review URL:
+   - Review author:
+   - Review commit:
+   - Review body:
+   - Current-code assessment of every finding:
+   - Proposed fixes or rationales:
+   - Planned commit:
+   - Draft linked top-level response:
+
 New current-session review findings:
 1. <finding or None>
 
@@ -115,7 +127,7 @@ Proposed commits:
    - Validation:
 
 Draft top-level responses:
-1. None unless the user explicitly requested non-inline PR comments.
+1. <required linked response for each unresolved review-level change request, or None>
 
 Write categories after approval:
 - <exact category>
@@ -187,7 +199,7 @@ Workflow:
    - Fall back to `AGENTS.md` only if the policy file is absent.
    - Use the PR milestone description as the only milestone-scoped review context.
    - Do not read local milestone, migration, or implementation-plan docs as PR requirements.
-3. Identify actionable items from `approval_packet.json` fields: `unresolved_thread_assessments`, `current_session_review`, `proposed_commits`, and `write_categories_after_approval`. Treat every item in `unresolved_thread_assessments` as requiring a draft and approved inline response. Treat `non_actionable_top_level_targets` as context only.
+3. Identify actionable items from `approval_packet.json` fields: `unresolved_thread_assessments`, `unresolved_review_summary_assessments`, `current_session_review`, `proposed_commits`, and `write_categories_after_approval`. Treat every inline thread and latest review-level change request as requiring a concrete assessment and draft response. Treat superseded reviews in `non_actionable_top_level_targets` as historical context only.
 4. Summarize all findings and proposed fixes according to the approval response contract, then wait for user approval before editing or writing to GitHub.
 6. After approval, determine whether each item needs a repo diff or GitHub-side change.
 7. Apply the response path below. Do not wait for `codex-reply`, do not resolve threads, and do not re-run `review_pr_for_approval.py` just to wait for asynchronous workflow state. A later full review run can consume the updated PR/thread/check state.
@@ -240,11 +252,11 @@ Fixed in <commit-hash>
 ### Review-Summary Findings
 
 - Review summaries such as `pullrequestreview-...` do not have a true thread target through the issue-comment API.
-- Treat review-summary text as context for the unresolved inline threads and current-session review.
-- Do not post top-level PR comments for review-summary findings by default, even after approval.
-- Post a top-level PR comment only when the user explicitly asks for a non-inline comment or the approved fix has no inline review-thread target.
+- For each reviewer, their latest decision-bearing review supersedes their earlier decision. Only a latest decision whose state is `CHANGES_REQUESTED` is an unresolved review-level target; `COMMENTED` reviews do not clear it, while superseded change requests remain non-actionable history.
+- Assess every finding in each unresolved review-level body even when GitHub could not attach it inline or the review targets an older commit. Current code may justify marking individual findings fixed, invalid, or still actionable, but none may be silently omitted.
+- After approval, post the approved top-level response with the original review URL. This is required because review summaries have no reply-thread endpoint; it is separate from any inline-thread replies.
 - Do not post `#codex-review` by default. It triggers the issue-comment workflow path and does not satisfy cancelled or missing `pull_request_target` required checks.
-- If `reviewDecision` remains `CHANGES_REQUESTED`, inspect unresolved review threads first. If none remain, report that a successful new Codex PR Review check or reviewer action is needed to supersede the stale review decision.
+- If `reviewDecision` remains `CHANGES_REQUESTED`, inspect both unresolved inline threads and latest review-level change requests. If neither remains, report that a successful new review or reviewer action is needed to supersede the stale aggregate decision.
 
 ## Post-Fix Check State Handling
 

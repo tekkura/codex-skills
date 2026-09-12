@@ -648,11 +648,58 @@ def trigger_only_body(body: str) -> bool:
     return not normalized or normalized in {"#codex-review", "/codex-review"}
 
 
-def split_top_level_responses(summary: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    actionable: list[dict[str, Any]] = []
+def draft_review_summary_response(review: dict[str, Any], change_label: str) -> str:
+    url = review.get("html_url") or "the review-level change request"
+    response = (
+        f"Addressed {url} in <{change_label} commit>.\n\n"
+        "Planned response: Agent must replace this with a concrete response covering every finding in the review."
+    )
+    if is_codex_review_author(str(review.get("author") or "")):
+        return f"#codex-reply\n{response}"
+    return response
+
+
+def classify_review_summaries(
+    summary: dict[str, Any],
+    first_change_number: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    assessments: list[dict[str, Any]] = []
+    top_level_responses: list[dict[str, Any]] = []
     non_actionable: list[dict[str, Any]] = []
+    latest_change_requests = (summary.get("reviews") or {}).get("changes_requested") or []
+    actionable_ids = {str(item.get("id")) for item in latest_change_requests if item.get("id") is not None}
+
+    for offset, review in enumerate(latest_change_requests):
+        change_label = f"Change {first_change_number + offset}"
+        draft_response = draft_review_summary_response(review, change_label)
+        assessment = {
+            "review_id": review.get("id"),
+            "review_url": review.get("html_url"),
+            "review_author": review.get("author"),
+            "state": review.get("state"),
+            "commit_id": review.get("commit_id"),
+            "review_body": review.get("body") or "",
+            "current_code_assessment": "Agent must assess every finding in this latest change-request review against the exact PR worktree before asking for approval.",
+            "proposed_fix_or_rationale": "Agent must provide a fix, already-fixed rationale, dispute rationale, or follow-up plan for every finding in this review.",
+            "planned_commit": change_label,
+            "response_route": "Top-level PR response linking the review URL because review summaries have no reply-thread endpoint.",
+            "draft_top_level_response": draft_response,
+        }
+        assessments.append(assessment)
+        top_level_responses.append(
+            {
+                "source_url": review.get("html_url"),
+                "review_id": review.get("id"),
+                "author": review.get("author"),
+                "body": draft_response,
+            }
+        )
+
     for item in summary.get("review_summary_items") or []:
         body = str(item.get("body") or "")
+        item_id = str(item.get("id")) if item.get("id") is not None else ""
+        if item.get("source") == "reviews" and item_id in actionable_ids:
+            continue
         if trigger_only_body(body):
             non_actionable.append(
                 {
@@ -662,15 +709,18 @@ def split_top_level_responses(summary: dict[str, Any]) -> tuple[list[dict[str, A
                 }
             )
             continue
+        reason = "review-summary context; latest review does not request changes"
+        if item.get("source") == "reviews" and str(item.get("state") or "").upper() == "CHANGES_REQUESTED":
+            reason = "superseded by a later review from the same author"
         non_actionable.append(
             {
                 "source_url": item.get("html_url"),
                 "source": item.get("source"),
-                "reason": "review-summary context; do not post a top-level comment by default",
+                "reason": reason,
                 "body_summary": compact_text(body, 240),
             }
         )
-    return actionable, non_actionable
+    return assessments, top_level_responses, non_actionable
 
 
 def build_report(
@@ -688,7 +738,6 @@ def build_report(
     pr = context["pr"]
     worktree = Path(worktree_state["worktree"])
     comments_by_thread = thread_comment_index(context.get("review_threads") or [])
-    top_level_responses, non_actionable_top_level_targets = split_top_level_responses(summary)
     thread_assessments = []
     for index, thread in enumerate(summary.get("unresolved_threads") or [], start=1):
         change_label = f"Change {index}"
@@ -716,6 +765,11 @@ def build_report(
             }
         )
 
+    review_summary_assessments, top_level_responses, non_actionable_top_level_targets = classify_review_summaries(
+        summary,
+        len(thread_assessments) + 1,
+    )
+
     proposed_commits = []
 
     write_categories = []
@@ -724,12 +778,12 @@ def build_report(
     if thread_assessments:
         write_categories.append("inline review-thread replies")
     if top_level_responses:
-        write_categories.append("top-level PR comments for review-summary findings")
+        write_categories.append("top-level PR responses for latest review-level change requests")
     if summary.get("checks", {}).get("counts", {}).get("failed") or summary.get("checks", {}).get("counts", {}).get("cancelled"):
         write_categories.append("check rerun or new push after explicit approval")
     approval_request = "Approve all proposed items, approve selected items, or revise the proposal. No writes have been performed."
-    if thread_assessments:
-        approval_request = "Approve posting inline replies to unresolved review threads plus any proposed repo/check actions, approve selected items, or revise the proposal. No writes have been performed."
+    if thread_assessments or review_summary_assessments:
+        approval_request = "Approve responses to all unresolved inline and review-level change requests plus any proposed repo/check actions, approve selected items, or revise the proposal. No writes have been performed."
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -747,6 +801,7 @@ def build_report(
         "review_config": review_config,
         "current_session_review": current_session_review,
         "thread_assessments": thread_assessments,
+        "review_summary_assessments": review_summary_assessments,
         "new_current_session_review_findings": [],
         "proposed_commits": proposed_commits,
         "draft_top_level_responses": top_level_responses,
@@ -759,6 +814,7 @@ def build_report(
             "PR review is ready for approval. No writes have been performed.",
             "PR state",
             "Unresolved thread assessments",
+            "Unresolved review-level change request assessments",
             "New current-session review findings",
             "Proposed commits",
             "Draft top-level responses",
@@ -827,6 +883,7 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
             }
             for item in report.get("thread_assessments") or []
         ],
+        "unresolved_review_summary_assessments": report.get("review_summary_assessments") or [],
         "new_current_session_review_findings": report.get("new_current_session_review_findings") or [],
         "proposed_commits": report.get("proposed_commits") or [],
         "draft_top_level_responses": report.get("draft_top_level_responses") or [],
@@ -888,6 +945,34 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
                     "- Base excerpt:",
                     "```text",
                     "\n".join(item.get("base_line_excerpt") or []),
+                    "```",
+                    "",
+                ]
+            )
+    else:
+        lines.extend(["- None", ""])
+    lines.extend(["## Unresolved Review-Level Change Requests", ""])
+    review_summaries = packet.get("unresolved_review_summary_assessments") or []
+    if review_summaries:
+        for item in review_summaries:
+            lines.extend(
+                [
+                    f"### Review {item.get('review_id') or '(unknown)'}",
+                    f"- URL: {item.get('review_url') or '(unknown)'}",
+                    f"- Author: `{item.get('review_author') or '(unknown)'}`",
+                    f"- State: `{item.get('state') or '(unknown)'}`",
+                    f"- Commit: `{item.get('commit_id') or '(unknown)'}`",
+                    f"- Planned commit: `{item.get('planned_commit')}`",
+                    f"- Current assessment: {item.get('current_code_assessment')}",
+                    f"- Proposed fix/rationale: {item.get('proposed_fix_or_rationale')}",
+                    f"- Response route: {item.get('response_route')}",
+                    "- Review body:",
+                    "```text",
+                    item.get("review_body") or "",
+                    "```",
+                    "- Draft top-level response:",
+                    "```text",
+                    item.get("draft_top_level_response") or "",
                     "```",
                     "",
                 ]
@@ -977,6 +1062,34 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
                     "- Draft in-thread response:",
                     "```text",
                     item["draft_in_thread_response"],
+                    "```",
+                    "",
+                ]
+            )
+    else:
+        lines.extend(["- None", ""])
+
+    lines.extend(["## Unresolved Review-Level Change Requests", ""])
+    if report["review_summary_assessments"]:
+        for item in report["review_summary_assessments"]:
+            lines.extend(
+                [
+                    f"### Review {item.get('review_id') or '(unknown)'}",
+                    f"- URL: {item.get('review_url') or '(unknown)'}",
+                    f"- Author: `{item.get('review_author') or '(unknown)'}`",
+                    f"- State: `{item.get('state') or '(unknown)'}`",
+                    f"- Commit: `{item.get('commit_id') or '(unknown)'}`",
+                    "- Review body:",
+                    "```text",
+                    item.get("review_body") or "",
+                    "```",
+                    f"- Current assessment: {item.get('current_code_assessment')}",
+                    f"- Proposed fix/rationale: {item.get('proposed_fix_or_rationale')}",
+                    f"- Planned commit: `{item.get('planned_commit')}`",
+                    f"- Response route: {item.get('response_route')}",
+                    "- Draft top-level response:",
+                    "```text",
+                    item.get("draft_top_level_response") or "",
                     "```",
                     "",
                 ]
