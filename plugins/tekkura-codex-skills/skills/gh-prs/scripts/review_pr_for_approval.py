@@ -17,8 +17,10 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -122,6 +124,18 @@ def write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def write_json_atomic(path: Path, payload: Any) -> None:
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    write_json(temporary, payload)
+    os.replace(temporary, path)
+
+
+def publish_file(source: Path, destination: Path) -> None:
+    temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    shutil.copy2(source, temporary)
+    os.replace(temporary, destination)
+
+
 def acquire_lock(lock_path: Path) -> int:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -160,12 +174,83 @@ def fetch_context(pr_url: str, out_dir: Path) -> dict[str, Any]:
     }
 
 
-def ensure_clean_worktree(worktree: Path) -> None:
-    if not worktree.exists():
+def worktree_status(worktree: Path, ignored_root: Path | None = None) -> dict[str, Any]:
+    proc = run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        cwd=worktree,
+    )
+    entries = []
+    fields = proc.stdout.split("\0")
+    index = 0
+    while index < len(fields):
+        field = fields[index]
+        index += 1
+        if not field:
+            continue
+        code = field[:2]
+        path = field[3:]
+        if code[0] in {"R", "C"} or code[1] in {"R", "C"}:
+            index += 1
+        absolute_path = (worktree / path).absolute()
+        may_ignore = ignored_root is not None and ignored_root != worktree and worktree in ignored_root.parents
+        if may_ignore and (absolute_path == ignored_root or ignored_root in absolute_path.parents):
+            continue
+        entries.append(
+            {
+                "code": code,
+                "path": path,
+                "kind": "untracked" if code == "??" else "tracked",
+            }
+        )
+    tracked = [entry for entry in entries if entry["kind"] == "tracked"]
+    untracked = [entry for entry in entries if entry["kind"] == "untracked"]
+    return {
+        "classification": "tracked" if tracked else "untracked-only" if untracked else "clean",
+        "tracked": tracked,
+        "untracked": untracked,
+        "requires_agent_assessment": bool(untracked),
+    }
+
+
+def format_status_entries(entries: list[dict[str, str]]) -> str:
+    return "\n".join(f"  {entry['code']} {entry['path']}" for entry in entries)
+
+
+def validate_worktree_status(worktree: Path, status: dict[str, Any]) -> None:
+    tracked = status.get("tracked") or []
+    if not tracked:
         return
-    status = run(["git", "status", "--porcelain"], cwd=worktree).stdout.strip()
-    if status:
-        raise ReportError(f"PR worktree has uncommitted changes: {worktree}")
+    raise ReportError(
+        f"Existing PR worktree has tracked changes and cannot represent the exact PR head: {worktree}\n"
+        f"{format_status_entries(tracked)}\n"
+        "Do not clean, reset, stash, switch, or discard these changes automatically. "
+        "Inspect them and ask the user how to proceed."
+    )
+
+
+def list_registered_worktrees(repo_root: Path) -> list[dict[str, str]]:
+    output = run(["git", "worktree", "list", "--porcelain", "-z"], cwd=repo_root).stdout
+    worktrees = []
+    current: dict[str, str] = {}
+    for field in output.split("\0"):
+        if not field:
+            if current:
+                worktrees.append(current)
+                current = {}
+            continue
+        key, _, value = field.partition(" ")
+        current[key] = value
+    if current:
+        worktrees.append(current)
+    return worktrees
+
+
+def existing_branch_worktree(repo_root: Path, branch: str) -> Path | None:
+    full_ref = f"refs/heads/{branch}"
+    for item in list_registered_worktrees(repo_root):
+        if item.get("branch") == full_ref and item.get("worktree"):
+            return Path(item["worktree"]).resolve()
+    return None
 
 
 def git_repo_root() -> Path:
@@ -258,6 +343,7 @@ def ensure_pr_worktree(
     explicit_root: str | None,
     repo_root: Path,
     remote: str,
+    source_status: dict[str, Any],
 ) -> dict[str, Any]:
     worktree = Path(explicit_root).expanduser().resolve() if explicit_root else state_dir / "worktree"
     task = f"gh-prs/{owner}-{repo}-pr-{number}"
@@ -273,11 +359,25 @@ def ensure_pr_worktree(
         raise ReportError("PR base ref is missing from GitHub payload")
 
     ensure_pr_objects(repo_root, remote, number, base_ref, base_sha, head_sha)
-    prepared = prepare_linked_worktree(repo_root, worktree, head_sha, head_ref, task)
-    ensure_clean_worktree(worktree)
+    existing = existing_branch_worktree(repo_root, head_ref) if explicit_root is None else None
+    if existing is not None:
+        worktree = existing
+        prepared = {"branch": head_ref, "mode": "branch", "lock_paths": [], "lock_released": True}
+        ownership = "reused"
+        status = source_status if worktree == repo_root else worktree_status(worktree)
+    else:
+        prepared = prepare_linked_worktree(repo_root, worktree, head_sha, head_ref, task)
+        ownership = "helper-created"
+        status = worktree_status(worktree)
+
+    validate_worktree_status(worktree, status)
     current_head = run(["git", "rev-parse", "HEAD"], cwd=worktree).stdout.strip()
     if current_head != head_sha:
-        raise ReportError(f"Worktree HEAD mismatch: expected {head_sha}, got {current_head}")
+        raise ReportError(
+            f"Existing PR branch worktree is not at the GitHub PR head: {worktree}\n"
+            f"Expected {head_sha}, got {current_head}.\n"
+            "Do not switch or reset it automatically. Inspect the divergence and ask the user how to proceed."
+        )
 
     return {
         "source_repo": str(repo_root),
@@ -285,6 +385,8 @@ def ensure_pr_worktree(
         "worktree": str(worktree),
         "branch": prepared.get("branch") or "",
         "checkout_mode": prepared.get("mode") or "detached",
+        "ownership": ownership,
+        "dirty_state": status,
         "task": task,
         "worktree_lock_paths": prepared.get("lock_paths") or [],
         "worktree_locks_released": prepared.get("lock_released"),
@@ -676,6 +778,7 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
     push_args = ["git", "push", push_remote, f"HEAD:{head_ref}"] if push_remote and head_ref else []
     return {
         "packet_version": 1,
+        "generation_id": report["generation_id"],
         "generated_at": report["generated_at"],
         "pr_state": {
             "repository": report["repository"],
@@ -745,6 +848,7 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
         f"# PR Approval Packet: {pr['repository']} #{pr['number']}",
         "",
         f"- PR: {pr['url']}",
+        f"- Generation: `{packet.get('generation_id')}`",
         f"- Title: {pr.get('title') or '(unknown)'}",
         f"- Base: `{pr.get('base_ref')}` `{pr.get('base_sha')}`",
         f"- Head: `{pr.get('head_ref')}` `{pr.get('head_sha')}`",
@@ -754,6 +858,8 @@ def write_approval_packet_md(path: Path, packet: dict[str, Any]) -> None:
         f"- Canonical diff: `{packet.get('canonical_diff_path')}`",
         f"- Changed files: {', '.join(packet.get('changed_files') or []) or 'none'}",
         f"- Worktree: `{packet['worktree']['worktree']}`",
+        f"- Worktree ownership: `{packet['worktree'].get('ownership') or '(unknown)'}`",
+        f"- Worktree state: `{(packet['worktree'].get('dirty_state') or {}).get('classification') or 'unknown'}`",
         f"- Artifact dir: `{packet.get('post_approval', {}).get('artifact_dir')}`",
         f"- Reply body dir: `{packet.get('post_approval', {}).get('reply_body_dir')}`",
         f"- Push command: `{packet.get('post_approval', {}).get('push_command')}`",
@@ -821,9 +927,12 @@ def write_markdown_report(path: Path, report: dict[str, Any]) -> None:
         f"# PR Approval Review Report: {report['repository']} #{report['number']}",
         "",
         f"- PR: {report['pr_url']}",
+        f"- Generation: `{report.get('generation_id')}`",
         f"- Title: {report.get('pr_title') or '(unknown)'}",
         f"- Worktree: `{report['worktree']['worktree']}`",
         f"- Checkout mode: `{report['worktree'].get('checkout_mode') or 'detached'}`",
+        f"- Worktree ownership: `{report['worktree'].get('ownership') or '(unknown)'}`",
+        f"- Worktree state: `{(report['worktree'].get('dirty_state') or {}).get('classification') or 'unknown'}`",
         f"- Branch: `{report['worktree'].get('branch') or '(detached)'}`",
         f"- Base: `{report.get('base_ref')}` `{report['worktree']['base_sha']}`",
         f"- Head: `{report.get('head_ref')}` `{report['worktree']['head_sha']}`",
@@ -979,15 +1088,40 @@ def main() -> int:
     lock_path: Path | None = None
     try:
         owner, repo, number = parse_pr_url(args.pr_url)
+        repo_root = git_repo_root()
         out_dir = Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir(owner, repo, number)
+        source_status = worktree_status(repo_root, out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         lock_path = out_dir / "session.lock"
         lock_fd = acquire_lock(lock_path)
-        repo_root = git_repo_root()
+        generation_id = str(uuid.uuid4())
+        run_state_path = out_dir / "run_state.json"
+        write_json_atomic(
+            run_state_path,
+            {
+                "generation_id": generation_id,
+                "status": "in-progress",
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "pr_url": args.pr_url,
+            },
+        )
         remote = matching_remote(repo_root, owner, repo)
 
-        context = fetch_context(args.pr_url, out_dir)
-        worktree_state = ensure_pr_worktree(owner, repo, number, context["pr"], out_dir, args.worktree_root, repo_root, remote)
+        run_dir = out_dir / "runs" / generation_id
+        run_dir.mkdir(parents=True)
+        context = fetch_context(args.pr_url, run_dir)
+        write_json(run_dir / "context" / "generation.json", {"generation_id": generation_id})
+        worktree_state = ensure_pr_worktree(
+            owner,
+            repo,
+            number,
+            context["pr"],
+            out_dir,
+            args.worktree_root,
+            repo_root,
+            remote,
+            source_status,
+        )
         worktree = Path(worktree_state["worktree"])
         diff_verification = verify_diff(
             worktree,
@@ -997,20 +1131,22 @@ def main() -> int:
         )
         if not diff_verification["ok"]:
             raise ReportError("Local diff does not match fetched PR diff")
-        canonical_diff_path = out_dir / "pr.diff"
+        canonical_diff_path = run_dir / "pr.diff"
         canonical_diff_path.write_text(diff_verification.get("local_diff") or "", encoding="utf-8")
         diff_verification.pop("local_diff", None)
 
         review_config = resolve_review_config(worktree)
         current_session_review = build_current_session_review_context(
-            out_dir,
+            run_dir,
             worktree,
             worktree_state["base_sha"],
             worktree_state["head_sha"],
             context["pr"],
             review_config,
         )
-        ensure_clean_worktree(worktree)
+        final_status = worktree_status(worktree, out_dir if worktree == repo_root else None)
+        validate_worktree_status(worktree, final_status)
+        worktree_state["dirty_state"] = final_status
 
         report = build_report(
             args.pr_url,
@@ -1023,21 +1159,44 @@ def main() -> int:
             review_config,
             current_session_review,
         )
-        write_json(out_dir / "review_report.json", report)
-        write_markdown_report(out_dir / "review_report.md", report)
+        report["generation_id"] = generation_id
+        report["current_session_review"]["generation_id"] = generation_id
+        write_json(run_dir / "review_report.json", report)
+        write_markdown_report(run_dir / "review_report.md", report)
         approval_packet = build_approval_packet(report)
         Path(approval_packet["post_approval"]["reply_body_dir"]).mkdir(parents=True, exist_ok=True)
-        write_json(out_dir / "approval_packet.json", approval_packet)
-        write_approval_packet_md(out_dir / "approval_packet.md", approval_packet)
-        worktree_state_path = out_dir / "worktree_state.json"
+        write_json(run_dir / "approval_packet.json", approval_packet)
+        write_approval_packet_md(run_dir / "approval_packet.md", approval_packet)
+        worktree_state_path = run_dir / "worktree_state.json"
         write_json(
             worktree_state_path,
             {
                 **worktree_state,
+                "generation_id": generation_id,
                 "pr_url": args.pr_url,
                 "lifecycle_state": "pre-approval-review",
                 "lock_path": str(lock_path),
                 "lock_released": True,
+            },
+        )
+        published = {
+            "approval_packet.json": run_dir / "approval_packet.json",
+            "approval_packet.md": run_dir / "approval_packet.md",
+            "review_report.json": run_dir / "review_report.json",
+            "review_report.md": run_dir / "review_report.md",
+            "worktree_state.json": worktree_state_path,
+        }
+        for name, source in published.items():
+            publish_file(source, out_dir / name)
+        write_json_atomic(
+            run_state_path,
+            {
+                "generation_id": generation_id,
+                "status": "complete",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "pr_url": args.pr_url,
+                "head_sha": worktree_state["head_sha"],
+                "run_dir": str(run_dir),
             },
         )
         print(
@@ -1047,7 +1206,7 @@ def main() -> int:
                     "approval_packet_md": str(out_dir / "approval_packet.md"),
                     "review_report": str(out_dir / "review_report.json"),
                     "review_report_md": str(out_dir / "review_report.md"),
-                    "worktree_state": str(worktree_state_path),
+                    "worktree_state": str(out_dir / "worktree_state.json"),
                     "worktree": worktree_state["worktree"],
                     "branch": worktree_state.get("branch") or "",
                     "checkout_mode": worktree_state.get("checkout_mode") or "detached",

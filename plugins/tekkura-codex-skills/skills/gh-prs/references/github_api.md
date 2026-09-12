@@ -10,11 +10,11 @@ Run the bundled canonical helper by absolute path so it is never confused with t
 python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "$PR_URL"
 ```
 
-Run this helper from the target repository checkout. It uses the current `gh` authentication, verifies the checkout has an existing remote for the PR repository, ensures the exact base/head commit objects are available, creates or reuses a linked PR worktree on the PR head branch through `multi-agent-worktrees/scripts/prepare_worktree.py`, verifies the local diff against the fetched PR diff, builds the workflow-equivalent review prompt for the current Codex session, and writes a compact approval packet plus verbose debugging reports. If commit objects are missing, it may perform one targeted fetch from the matching remote; it does not clone, prune, add remotes, rewrite remote URLs, run a nested `codex review`, edit target files, commit, push, comment, resolve threads, change PR metadata, merge, close, or rerun checks.
+Run this helper from the target repository checkout. It uses the current `gh` authentication, verifies the checkout has an existing remote for the PR repository, ensures the exact base/head commit objects are available, and reuses any registered worktree already on the exact PR head branch and SHA. Only when no such checkout exists does it create a linked head-branch worktree through `multi-agent-worktrees/scripts/prepare_worktree.py`. It verifies the local diff, builds the workflow-equivalent prompt, and writes the approval artifacts. It never switches or cleans a reused checkout and never creates an archive/detached fallback.
 
-Do not preflight this path with source-checkout `git status`. Unrelated source-checkout dirt does not block PR review preparation because the helper uses a separate linked PR head-branch worktree and validates that worktree directly.
+The helper captures checkout status before writing artifacts. Tracked changes block exact-head review. Untracked files are listed in the packet for agent assessment; do not clean them automatically. Helper-owned output paths are excluded from the dirty summary.
 
-Read these first:
+Run the packet printer first. Only after it validates the completion marker and generation ID, read:
 
 - `approval_packet.md`: concise PR state, canonical full-diff artifact path, changed files, unresolved-thread excerpts, current-session review prompt path, post-approval push/reply paths, proposed commit groups, non-actionable review-summary targets, check groups, and write categories that require later approval.
 - `approval_packet.json`: compact structured fields for automation and final response generation.
@@ -32,7 +32,7 @@ Use raw files under the helper's context artifacts, such as `review_threads.json
 
 If it fails due to auth or token scope, stop and tell the user to exit the session, source the correct project fine-grained token, and resume.
 
-If it fails because GitHub fetch or worktree preparation hit sandbox, network, or permission restrictions, retry the same helper command once with escalated execution. Do not hand-build an alternate `codex review` command.
+If it fails because GitHub fetch or worktree preparation hit sandbox, network, or permission restrictions, retry the same helper command once with escalated execution. Otherwise stop the PR review. Each run is generated under `runs/<generation-id>/` and published behind `run_state.json`; the packet printer rejects incomplete or mismatched output. Do not bypass that validation or hand-build an alternate review.
 
 ## Fetch PR context only
 
@@ -83,7 +83,7 @@ gh api graphql \
 
 Approved review-feedback fixes should be committed to the PR head branch. Do not create a separate branch.
 
-After approval, prefer the clean prepared PR worktree, which should already be on the PR head branch. If the current checkout is on the PR head branch but dirty, stop and tell the user to commit or clean it before proceeding. If the PR head branch is checked out in another worktree and cannot be checked out here, stop and ask the user which checkout to use.
+After approval, use the packet-selected PR worktree, which may be a reused user checkout or helper-created checkout. Tracked dirt blocks edits. Assess recorded untracked paths before validation or edits, and never clean, reset, stash, switch, or discard automatically.
 
 ```bash
 git switch <approval_packet.pr_state.head_ref>
@@ -192,7 +192,7 @@ If rerun is unavailable or does not create the required `pull_request_target` co
 
 ## Clean up review artifacts
 
-Use the bundled cleanup helper, not raw `rm`, for helper-created review directories. It validates the path shape, refuses dirty worktrees, removes the linked worktree with `git worktree remove`, then removes the remaining review packet/artifact directory:
+Use the bundled cleanup helper, not raw `rm`, for review directories. It removes a helper-created linked worktree before deleting artifacts and preserves any reused user-owned worktree:
 
 ```bash
 python3 <gh-prs-skill-dir>/scripts/cleanup_review_artifacts.py tmp/gh-prs/<owner>-<repo>-pr-<number>

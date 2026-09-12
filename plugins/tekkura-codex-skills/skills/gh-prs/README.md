@@ -24,8 +24,8 @@ For GitHub writes, Codex should first show the exact intended action and ask for
 When asked to review an existing PR, Codex should:
 
 1. Run `review_pr_for_approval.py` from the target repository checkout.
-2. Read the generated `approval_packet.md`, `approval_packet.json`, `pr.diff`, repository review policy, and current-session review prompt.
-3. Inspect the prepared PR head-branch worktree for the exact changed code.
+2. Validate `approval_packet.json` with the packet printer, then read `approval_packet.md`, `pr.diff`, repository review policy, and current-session review prompt.
+3. Inspect the exact PR head checkout selected by the helper. An existing registered checkout is reused; otherwise the helper creates one.
 4. Return an approval packet to the user before any writes.
 5. After approval, make approved repo edits if needed.
 6. Commit approved edits directly in the prepared PR head-branch worktree.
@@ -41,6 +41,8 @@ Important behavior:
 - `#codex-reply` is only for Codex/GitHub Actions authored review comments. Human reviewer threads get normal inline replies.
 - The skill does not wait for `codex-reply` workflow verdicts and does not resolve threads.
 - Top-level PR comments are not posted by default for review-summary text.
+- Each refresh is staged under a generation ID and published only when complete. A failed run invalidates the current packet; do not use residual artifacts or construct a manual review checkout.
+- Tracked dirt or a head-SHA mismatch blocks reuse. Untracked dirt is reported for relevance assessment and is never cleaned automatically.
 
 ## Check Again And Cleanup
 
@@ -49,7 +51,7 @@ After a completed review pass:
 - `check again` reruns `review_pr_for_approval.py` for the same PR and produces a refreshed approval report.
 - `cleanup` runs `cleanup_review_artifacts.py` to remove the helper-created review worktree and artifacts.
 
-Cleanup uses `git worktree remove` before deleting artifact files. If the review worktree is dirty, Codex should stop and ask before removing it.
+Cleanup removes only helper-created worktrees. Reused user-owned worktrees are preserved, and no dirty checkout is cleaned automatically.
 
 ## Dependencies
 

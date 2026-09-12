@@ -36,13 +36,13 @@ python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "<pr-url>"
 
 When the user asks to `check again` after a completed PR review workflow, re-run the same helper for the same PR URL and produce a refreshed review/approval report. When the user asks to `cleanup` after a completed PR review workflow, remove the helper-created review artifacts with `cleanup_review_artifacts.py`; do not re-run review first unless the user asks.
 
-Run the helper from the target repository checkout. It prepares its review checkout through `multi-agent-worktrees/scripts/prepare_worktree.py`, so the PR worktree is a linked worktree from the current repository on the PR head branch, not a cloned repository cache or detached snapshot. If the exact PR base/head objects are missing locally, the helper may perform one targeted fetch from an existing matching remote; it must not clone, prune, add remotes, or rewrite remote URLs.
+Run the helper from the target repository checkout. If the PR head branch is already checked out in a registered worktree, the helper reuses that checkout without switching or resetting it. Otherwise it prepares a linked head-branch worktree through `multi-agent-worktrees/scripts/prepare_worktree.py`. If the exact PR base/head objects are missing locally, the helper may perform one targeted fetch from an existing matching remote; it must not clone, prune, add remotes, rewrite remote URLs, or create a detached/archive fallback.
 
-For existing-PR review, unrelated source-checkout dirt such as untracked cache files must not block the review-preparation flow. Dirty-state enforcement applies to the prepared PR worktree. Stop for source-checkout dirt only when it prevents repository/remote detection or when the approved task will edit that source checkout.
+The reused checkout must already be at the exact GitHub PR head SHA. Tracked changes or a SHA mismatch stop the helper; do not clean, reset, stash, switch, or discard anything automatically. Untracked-only dirt is recorded in the packet as a warning. Before validation or edits, assess whether those paths can affect the review or test results and ask the user before any cleanup. Helper artifacts under the review output directory are excluded from this assessment.
 
-Read `approval_packet.md` first, then run `print_approval_packet.py` on `approval_packet.json` for the structured details needed in the approval prompt. The packet is authoritative for pre-approval PR state: base/head refs and SHAs, review decision, unresolved threads, required check groups/counts, canonical full-diff artifact path, changed files, post-approval push/reply paths, and write categories. Do not run `gh pr checks`, `gh pr view`, or extra status/diff commands during the initial pre-approval review unless the packet is missing, stale, or internally inconsistent. Read the helper-generated `pr.diff` artifact for full PR diff context; do not run exploratory `git diff --name-only`, `git diff --stat`, or full raw `git diff` commands unless the artifact is missing or a concrete inconsistency must be debugged. Use `approval_packet.json` only for targeted field extraction when the printer lacks a specific field; do not use ad hoc Python snippets, repeated `jq`, `jq '.'`, `python3 -m json.tool`, or raw JSON dumps for normal approval parsing. Keep `review_report.md` and `review_report.json` as verbose debugging artifacts. Do not read raw context artifacts such as `context/pr.json`, `context/review_threads.json`, or `context/pr.diff` to fill normal approval fields; those fields belong in the packet. Use raw artifacts only when the packet is internally inconsistent or a concrete code fix requires exact source details. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
+Run `print_approval_packet.py` on `approval_packet.json` before reading any generated artifact. Each refresh is built in a generation-specific staging directory and published behind an atomic completion marker. The printer rejects incomplete or generation-mismatched output; if it rejects the packet, do not read or use older artifacts. After it succeeds, read `approval_packet.md` and the helper-generated `pr.diff`. The packet is authoritative for pre-approval PR state: base/head refs and SHAs, review decision, unresolved threads, required check groups/counts, canonical full-diff artifact path, changed files, worktree ownership/dirty state, post-approval push/reply paths, and write categories. Do not run `gh pr checks`, `gh pr view`, or extra status/diff commands during the initial pre-approval review. Use `approval_packet.json` only for targeted fields the printer lacks. Keep `review_report.md`, `review_report.json`, and raw context artifacts for helper debugging only. The helper writes to `tmp/gh-prs/<owner>-<repo>-pr-<number>/`.
 
-If the helper reports a sandbox, network, or permission failure while fetching GitHub data or preparing the PR worktree, retry the same helper command once with escalated execution. The helper must not invoke a nested `codex review` command. If escalation is rejected for GitHub data access, stop and ask the user to approve that GitHub fetch/worktree preparation. Do not continue with a manual or ad hoc fallback such as `gh pr diff`, raw `gh api` file reads, repeated `jq` parsing, browser/API alternatives, a separate `codex review` command, or a stale-base review.
+If the helper reports a sandbox, network, or permission failure while fetching GitHub data or preparing the PR worktree, retry the same helper command once with escalated execution. For any other helper failure, report it and stop the PR review. Do not inspect residual packets, build an archive/detached checkout, invoke nested `codex review`, or assemble a manual review fallback. Debug helper artifacts only when the user asks to diagnose the helper itself.
 
 Before asking for approval, read the generated current-session review prompt and replace any packet field that says agent assessment is required by inspecting the exact reported PR worktree. Prefer packet-provided excerpts over shell pipelines. Avoid command chains, inline Python one-liners, custom JSON parsing snippets, and repeated `git status` unless debugging a concrete inconsistency; if checking repository state, label the directory as either the PR worktree or the main checkout. The approval prompt must contain concrete current-code assessments, current-session review findings, and proposed fixes or rationales, not helper placeholders.
 
@@ -53,7 +53,7 @@ When the user says `review <PR URL>`, `review PR #N`, `review the PR again`, `th
 Default workflow:
 
 1. Run `python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py` for the PR URL.
-2. Read `approval_packet.md`, run `python3 <gh-prs-skill-dir>/scripts/print_approval_packet.py` on `approval_packet.json`, and read `approval_packet.json` only for targeted fields.
+2. Run `python3 <gh-prs-skill-dir>/scripts/print_approval_packet.py` on `approval_packet.json`. Only after it validates the run, read `approval_packet.md`, `pr.diff`, and targeted JSON fields.
 3. Produce the approval response from the report contract below.
 4. Stop before edits and GitHub writes; ask for approval or discuss which proposed fixes to make.
 5. After approval, make the approved changes.
@@ -178,8 +178,8 @@ Default to the full existing-PR review workflow when the user asks to review a P
 Workflow:
 
 1. Build complete PR review context with `python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py`.
-   - Read `approval_packet.md` first for orientation.
-   - Run `python3 <gh-prs-skill-dir>/scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json` for the structured details needed in the approval prompt.
+   - Run `python3 <gh-prs-skill-dir>/scripts/print_approval_packet.py tmp/gh-prs/<owner>-<repo>-pr-<number>/approval_packet.json` before reading other artifacts.
+   - After validation succeeds, read `approval_packet.md` for orientation.
    - Read `approval_packet.json` for targeted fields only when the printer lacks a specific field; avoid repeated ad hoc `jq` or Python parsing.
    - Use verbose report or raw context artifacts only when the packet lacks a needed detail or appears inconsistent.
 2. Read target-repo review policy before deciding how to act:
@@ -196,8 +196,8 @@ Workflow:
 When repo changes are needed, commit directly to the PR head branch:
 
 - Before editing, compare the current checkout `HEAD` to `approval_packet.pr_state.head_sha`.
-- If the current checkout is at the PR head commit and tracked files are clean, implement and commit in the current checkout.
-- If the current checkout is at the PR head commit but tracked files are dirty, stop and tell the user to commit or clean it before proceeding.
+- If the packet reports a reused checkout at the PR head commit and tracked files are clean, implement and commit there after assessing any recorded untracked files.
+- If tracked files are dirty, stop and show the dirty paths. Never clean, reset, stash, or discard them without explicit user direction.
 - If the current checkout is not at the PR head commit, continue with the existing helper workflow and use the prepared PR head-branch worktree for approved repo fixes.
 - If validation uses Python bytecode compilation, set `PYTHONPYCACHEPREFIX=/tmp/codex-pycache` so no repo-local `__pycache__` cleanup is needed.
 - Use exactly one pre-edit Git state check to confirm branch, HEAD, and clean state, and exactly one post-commit command to capture the full commit hash. Do not run routine post-edit `git diff`, repeated `git status`, or repeated `git rev-parse` commands unless debugging a concrete inconsistency.
@@ -227,7 +227,7 @@ Fixed in <commit-hash>
 - After approved commits are pushed and approved inline replies are posted, stop the active workflow and ask the user whether to `check again` or `cleanup`.
 - For `check again`, run `python3 <gh-prs-skill-dir>/scripts/review_pr_for_approval.py "<same-pr-url>"` from the target repository checkout and produce the normal refreshed review/approval report.
 - For `cleanup`, run `python3 <gh-prs-skill-dir>/scripts/cleanup_review_artifacts.py tmp/gh-prs/<owner>-<repo>-pr-<number>` from the target repository checkout.
-- Cleanup must use the helper script so the linked worktree is removed with `git worktree remove` before artifact files are deleted.
+- Cleanup must use the helper script. It removes helper-created linked worktrees but preserves reused user-owned worktrees.
 - If cleanup reports a dirty review worktree, stop and show the dirty-path summary. Do not force-remove the worktree unless the user explicitly asks to discard those changes.
 
 ### GitHub-Side Fixes

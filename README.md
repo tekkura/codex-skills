@@ -54,7 +54,7 @@ prefix_rule(pattern=["git", "switch"], decision="allow")
 
 Notes:
 
-- `review_pr_for_approval.py` fetches PR context through `gh`, prepares a linked worktree, and writes review artifacts under the target repo's `tmp/gh-prs/`.
+- `review_pr_for_approval.py` fetches PR context through `gh`, reuses an exact existing PR-branch worktree or prepares a linked one, and publishes generation-validated review artifacts under the target repo's `tmp/gh-prs/`.
 - `post_review_reply.py` posts GitHub inline review-thread replies. Keep this rule only if you want approved reply posts to run without another sandbox prompt.
 - `cleanup_review_artifacts.py` removes helper-created review artifacts and their linked worktree with `git worktree remove`.
 - Do not add a broad `git push` prefix rule. A future command could append flags such as `--force`; keep pushes interactive unless you have a narrower local policy.

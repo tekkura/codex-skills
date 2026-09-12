@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,19 @@ def parse_args() -> argparse.Namespace:
 
 
 def load_packet(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    packet = json.loads(path.read_text(encoding="utf-8"))
+    run_state_path = path.parent / "run_state.json"
+    if not run_state_path.exists():
+        raise ValueError(f"packet has no run state and may be stale: {run_state_path}")
+    run_state = json.loads(run_state_path.read_text(encoding="utf-8"))
+    if run_state.get("status") != "complete":
+        raise ValueError(
+            f"review generation is not complete (status={run_state.get('status')}); "
+            "do not use existing packet artifacts"
+        )
+    if not packet.get("generation_id") or packet.get("generation_id") != run_state.get("generation_id"):
+        raise ValueError("packet generation does not match the completed review run; do not use stale artifacts")
+    return packet
 
 
 def check_summary(pr_state: dict[str, Any]) -> str:
@@ -71,6 +84,13 @@ def main() -> int:
     changed_files = packet.get("changed_files") or []
     print(f"Changed files: {', '.join(str(file) for file in changed_files) if changed_files else 'none'}")
     print(f"Worktree: {packet['worktree']['worktree']}")
+    print(f"Worktree ownership: {packet['worktree'].get('ownership') or '(unknown)'}")
+    dirty_state = packet["worktree"].get("dirty_state") or {}
+    print(f"Worktree state: {dirty_state.get('classification') or 'unknown'}")
+    if dirty_state.get("requires_agent_assessment"):
+        print("WARNING: untracked files are present; assess their relevance before validation or edits.")
+        for entry in dirty_state.get("untracked") or []:
+            print(f"  {entry.get('code')} {entry.get('path')}")
     post_approval = packet.get("post_approval") or {}
     print(f"Artifact dir: {post_approval.get('artifact_dir')}")
     print(f"Reply body dir: {post_approval.get('reply_body_dir')}")
@@ -153,4 +173,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1)

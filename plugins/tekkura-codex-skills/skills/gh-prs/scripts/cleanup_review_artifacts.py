@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -64,6 +65,12 @@ def main() -> int:
         validate_review_dir(review_dir)
         worktree = review_dir / "worktree"
         removed_worktree = False
+        preserved_reused_worktree = ""
+        state_path = review_dir / "worktree_state.json"
+        if state_path.exists():
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            if state.get("ownership") == "reused":
+                preserved_reused_worktree = str(state.get("worktree") or "")
 
         if worktree.exists():
             ensure_worktree_clean(worktree)
@@ -73,8 +80,10 @@ def main() -> int:
         shutil.rmtree(review_dir)
         print(f"removed_artifacts={review_dir}")
         print(f"removed_worktree={str(removed_worktree).lower()}")
+        if preserved_reused_worktree:
+            print(f"preserved_reused_worktree={preserved_reused_worktree}")
         return 0
-    except (OSError, CleanupError) as exc:
+    except (OSError, ValueError, CleanupError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
