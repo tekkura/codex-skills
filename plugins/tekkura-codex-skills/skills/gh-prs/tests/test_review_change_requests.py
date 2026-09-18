@@ -79,6 +79,38 @@ class ReviewChangeRequestTests(unittest.TestCase):
         self.assertTrue(responses[0]["body"].startswith("#codex-reply\n"))
         self.assertEqual(historical, [])
 
+    def test_latest_change_request_with_unresolved_inline_thread_is_not_top_level_actionable(self) -> None:
+        body = "No blocking findings; one low-severity documentation accuracy issue."
+        source = github_review(20, "CHANGES_REQUESTED", body, "2026-09-10T11:20:39Z")
+        reviews = fetcher.summarize_reviews([source])
+        summary = {
+            "reviews": reviews,
+            "unresolved_threads": [
+                {
+                    "review_id": 20,
+                    "author": "github-actions[bot]",
+                    "body": "The documented byte value is 0xFE, but SOH is 0x01.",
+                }
+            ],
+            "review_summary_items": [
+                {
+                    "source": "reviews",
+                    "id": source["id"],
+                    "author": source["user"]["login"],
+                    "state": source["state"],
+                    "commit_id": source["commit_id"],
+                    "html_url": source["html_url"],
+                    "body": body,
+                }
+            ],
+        }
+
+        assessments, responses, historical = review.classify_review_summaries(summary, 1)
+
+        self.assertEqual(assessments, [])
+        self.assertEqual(responses, [])
+        self.assertEqual(historical[0]["reason"], "covered by unresolved inline review threads from the same review")
+
     def test_later_approval_supersedes_older_change_request(self) -> None:
         older = github_review(20, "CHANGES_REQUESTED", "Fix the handshake.", "2026-09-10T10:00:00Z")
         newer = github_review(21, "APPROVED", "Looks good.", "2026-09-10T12:00:00Z")

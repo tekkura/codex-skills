@@ -197,10 +197,12 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
     normalized_comments = []
     for comment in comments:
         body = comment.get("body") or ""
+        review = comment.get("pullRequestReview") or {}
         normalized_comments.append(
             {
-                "id": comment.get("databaseId"),
+                "id": comment.get("databaseId") or comment.get("fullDatabaseId"),
                 "node_id": comment.get("id"),
+                "review_id": review.get("databaseId") or review.get("fullDatabaseId"),
                 "author": author_login(comment),
                 "body": body,
                 "body_summary": short_text(body),
@@ -214,11 +216,19 @@ def normalize_review_thread(thread: dict[str, Any]) -> dict[str, Any]:
     author = author_login(first)
     path = first.get("path") or last.get("path") or ""
     line = first.get("line") or first.get("originalLine") or last.get("line") or last.get("originalLine")
+    first_review = first.get("pullRequestReview") or {}
+    last_review = last.get("pullRequestReview") or {}
     return {
         "thread_id": thread.get("id"),
         "is_resolved": bool(thread.get("isResolved")),
-        "comment_id": first.get("databaseId") or last.get("databaseId"),
+        "comment_id": first.get("databaseId") or first.get("fullDatabaseId") or last.get("databaseId") or last.get("fullDatabaseId"),
         "comment_node_id": first.get("id") or last.get("id"),
+        "review_id": (
+            first_review.get("databaseId")
+            or first_review.get("fullDatabaseId")
+            or last_review.get("databaseId")
+            or last_review.get("fullDatabaseId")
+        ),
         "author": author,
         "body": first.get("body") or last.get("body") or "",
         "body_summary": short_text(first.get("body") or last.get("body") or ""),
@@ -247,6 +257,7 @@ def collect_unresolved_codex_threads(review_threads: list[dict[str, Any]]) -> li
                 "source": "review_threads",
                 "id": normalized["comment_id"],
                 "node_id": normalized["comment_node_id"],
+                "review_id": normalized.get("review_id"),
                 "thread_id": normalized["thread_id"],
                 "author": normalized["author"],
                 "html_url": normalized["url"],
@@ -415,6 +426,14 @@ def summarize_reviews(reviews: list[dict[str, Any]]) -> dict[str, Any]:
 def build_review_summary(payload: dict[str, Any], codex_review_items: list[dict[str, Any]]) -> dict[str, Any]:
     pr = payload["pr"]
     normalized_threads = [normalize_review_thread(thread) for thread in payload["review_threads"]]
+    review_id_by_comment_id = {
+        comment.get("id"): comment.get("pull_request_review_id")
+        for comment in payload["review_comments"]
+        if comment.get("id") is not None and comment.get("pull_request_review_id") is not None
+    }
+    for thread in normalized_threads:
+        if thread.get("review_id") is None:
+            thread["review_id"] = review_id_by_comment_id.get(thread.get("comment_id"))
     unresolved_threads = [thread for thread in normalized_threads if not thread["is_resolved"]]
     unresolved_codex_threads = [
         thread
@@ -535,12 +554,15 @@ query($owner: String!, $repo: String!, $number: Int!, $after: String) {
           comments(first: 100) {
             nodes {
               id
-              databaseId
+              fullDatabaseId
               body
               path
               line
               originalLine
               url
+              pullRequestReview {
+                fullDatabaseId
+              }
               author {
                 login
               }

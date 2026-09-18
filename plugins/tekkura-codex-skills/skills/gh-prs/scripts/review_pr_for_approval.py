@@ -648,6 +648,13 @@ def trigger_only_body(body: str) -> bool:
     return not normalized or normalized in {"#codex-review", "/codex-review"}
 
 
+def review_summary_covered_by_inline_threads(review: dict[str, Any], unresolved_threads: list[dict[str, Any]]) -> bool:
+    review_id = str(review.get("id") or "")
+    if not review_id:
+        return False
+    return any(str(thread.get("review_id") or "") == review_id for thread in unresolved_threads)
+
+
 def draft_review_summary_response(review: dict[str, Any], change_label: str) -> str:
     url = review.get("html_url") or "the review-level change request"
     response = (
@@ -667,9 +674,21 @@ def classify_review_summaries(
     top_level_responses: list[dict[str, Any]] = []
     non_actionable: list[dict[str, Any]] = []
     latest_change_requests = (summary.get("reviews") or {}).get("changes_requested") or []
-    actionable_ids = {str(item.get("id")) for item in latest_change_requests if item.get("id") is not None}
+    unresolved_threads = summary.get("unresolved_threads") or []
+    inline_covered_ids = {
+        str(item.get("id"))
+        for item in latest_change_requests
+        if item.get("id") is not None and review_summary_covered_by_inline_threads(item, unresolved_threads)
+    }
+    actionable_ids = {
+        str(item.get("id"))
+        for item in latest_change_requests
+        if item.get("id") is not None and str(item.get("id")) not in inline_covered_ids
+    }
 
     for offset, review in enumerate(latest_change_requests):
+        if str(review.get("id") or "") in inline_covered_ids:
+            continue
         change_label = f"Change {first_change_number + offset}"
         draft_response = draft_review_summary_response(review, change_label)
         assessment = {
@@ -699,6 +718,16 @@ def classify_review_summaries(
         body = str(item.get("body") or "")
         item_id = str(item.get("id")) if item.get("id") is not None else ""
         if item.get("source") == "reviews" and item_id in actionable_ids:
+            continue
+        if item.get("source") == "reviews" and item_id in inline_covered_ids:
+            non_actionable.append(
+                {
+                    "source_url": item.get("html_url"),
+                    "source": item.get("source"),
+                    "reason": "covered by unresolved inline review threads from the same review",
+                    "body_summary": compact_text(body, 240),
+                }
+            )
             continue
         if trigger_only_body(body):
             non_actionable.append(
@@ -752,6 +781,7 @@ def build_report(
                 "original_line": original_line,
                 "thread_id": thread.get("thread_id"),
                 "comment_id": thread.get("comment_id"),
+                "review_id": thread.get("review_id"),
                 "review_comment_author": thread.get("author"),
                 "review_comment": thread.get("body"),
                 "thread_comments": comments_by_thread.get(str(thread.get("thread_id") or ""), []),
@@ -871,6 +901,7 @@ def build_approval_packet(report: dict[str, Any]) -> dict[str, Any]:
                 "original_line": item.get("original_line"),
                 "thread_id": item.get("thread_id"),
                 "comment_id": item.get("comment_id"),
+                "review_id": item.get("review_id"),
                 "review_comment_author": item.get("review_comment_author"),
                 "review_comment": item.get("review_comment"),
                 "thread_comments": item.get("thread_comments") or [],
