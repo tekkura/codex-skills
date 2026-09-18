@@ -29,6 +29,7 @@ from typing import Any
 PR_URL_RE = re.compile(
     r"^https?://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/pull/(?P<number>\d+)(?:/.*)?$"
 )
+HUNK_HEADER_RE = re.compile(r"^(@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)(?: .*)?$")
 DEFAULT_CODEX_MODEL = "gpt-5.5"
 SHARED_POLICY_REPOSITORY = "tekkura/.github"
 SHARED_POLICY_REF = "main"
@@ -401,6 +402,9 @@ def normalize_diff(diff_text: str) -> str:
     for line in diff_text.splitlines():
         if line.startswith("index "):
             continue
+        match = HUNK_HEADER_RE.match(line)
+        if match:
+            line = match.group(1)
         lines.append(line.rstrip())
     return "\n".join(lines).strip() + "\n"
 
